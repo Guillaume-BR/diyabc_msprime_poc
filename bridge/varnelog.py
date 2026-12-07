@@ -47,7 +47,7 @@ def _compute_horizon_Dstar(NF: float, NS: float, r: float):
         r: taux de croissance
 
     Returns:
-        Horizon où N est à 0.1% de NS
+        Horizon où N est à moins de 0.1% de NS
     """
     A = (NS - NF) / NF
     return max(1.0, math.log(1000.0 * abs(A)) / r) if abs(A) > 1e-12 else 1.0
@@ -82,24 +82,42 @@ def _check_varnelog_parameters(NF: float, NS: float, r: float) -> None:
 def varnelog_segments(
     t0: float, t1: float, tF: float, NF: int, NS: int, r: float, K: int = VARNELOG_K
 ) -> list[tuple[float, float, int]]:
-    """
-    Pour un segment backward [t0, t1] renvoie une liste de (debut, fin, N_harmonique) en temps backward croissant.
+    """Découpe la phase logistique d'un intervalle [t0, t1] en époques de taille constante.
+
+    Les temps sont en générations, en backward (0 = échantillonnage, tF = fondation). La
+    génération forward k = tF - 1 - t a la taille N(k) = NS / (1 + A·exp(-r·k)), avec
+    A = (NS - NF) / NF, donc N(0) = NF.
+
+    Les coupures sont placées :
+    - à pas égaux en ln N entre NF et N(D*), où D* est l'horizon au-delà duquel N est à
+      moins de 0,1 % de NS (K niveaux, donc K - 1 coupures intérieures) : chaque époque
+      couvre le même rapport de tailles ;
+    - à ceil(D*), au-delà duquel la taille vaut NS ;
+    - à k = 1, pour isoler la génération fondatrice (taille NF exactement).
+    Seules les coupures strictement comprises dans [t0, t1] sont gardées.
+
+    La taille de chaque époque est la moyenne harmonique discrète exacte de N(k) sur ses
+    générations (c'est 1/N qui fixe le taux de coalescence), arrondie à l'entier, au moins 1.
 
     Args:
-        t0: Borne inférieure du segment de temps
-        t1: Borne supérieure du segment de temps
-        tF: Temps de la fondation
-        NF: Population des fondateurs
-        NS: Population stable
-        r: Taux de croissance
-        K: Nombre de segments
+        t0: Début de l'intervalle, en temps backward (le plus récent).
+        t1: Fin de l'intervalle, en temps backward (le plus ancien), au plus tF.
+        tF: Temps backward de la fondation.
+        NF: Taille de la population fondatrice (N à la génération de fondation).
+        NS: Taille stable, vers laquelle tend la logistique.
+        r: Taux de croissance de la logistique, strictement positif.
+        K: Nombre de niveaux en ln N (VARNELOG_K par défaut).
 
     Returns:
-        Liste de tuples contenant les bornes en temps backward des différentes coupures et la valeur de la logistique sur cet intervalle
+        La liste des époques (début, fin, taille), en temps backward croissant, contiguës
+        de t0 à t1. Elle compte au plus K + 2 époques.
 
-
+    Raises:
+        ValueError: Si t1 > tF, si r <= 0, ou si NF ou NS est inférieur à 1.
     """
+    # Vérification des différents paramètres de la varnelog
     _check_varnelog_parameters(NF, NS, r)
+
     if t1 > tF:
         raise ValueError(
             f"Le segment [t0={t0!r}, t1={t1!r}] dépasse la fondation tF={tF!r} : il faut t1 <= tF."
@@ -123,7 +141,9 @@ def varnelog_segments(
             x = (NS / Nk - 1) / A
             if x <= 0:
                 continue
-            s = int(math.floor(-math.log(x) / r + 0.5))  # arrondi du banquier
+            s = int(
+                math.floor(-math.log(x) / r + 0.5)
+            )  # arrondi vers l'entier le plus proche et les demis vers le haut
             if sa < s < sb:
                 breaks.add(
                     s
@@ -186,7 +206,7 @@ def add_varnelog(
         Le mode doit être "harmonic" ou "exact".
 
     """
-    if not (tL < tF):
+    if tL >= tF:
         raise ValueError("VARNELOG : il faut tL < tF")
     if mode == "harmonic":
         for a, _, Nh in varnelog_segments(tL, tF, tF, NF, NS, r, K):
