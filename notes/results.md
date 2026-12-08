@@ -1002,19 +1002,41 @@ the worktree exists for that.
 
 # 4. Open work
 
-- **`VARNELOG` (logistic/Verhulst bottleneck exit, 24/11) — analysed, NOT implemented.** Deliverables from the supervisor in
-  `docs/livrables_VARNELOG/` (`msp_varnelog.py`, `diyabc_varnelog.patch`, patched C++ sources, header template, validation scripts).
-  Syntax `t VARNELOG pop NF r`: from `t` to the founding of `pop` (the `merge` absorbing it or the `split` creating it) the size
-  follows N(k) = NS / (1 + A·exp(−r·k)), A = (NS − NF)/NF, k = generations since the founding. **The patch is not in the sibling
-  repo's master**: the official binary rejects the keyword, so a DIYABC reference needs the patched sources compiled (done for
-  other versions on 24/11, ~20 s per build). Plan: `VarNeLogEvent` dataclass + pure function for the segments (not a class with
-  behaviour) → `check_scenario_logic` (the two rules added to `checklogic`) → `varnelog_segments` checked line by line against
-  `ParticleC::seqCoal` → `build_demography` (look-ahead to the founding time, `NS` = size in force before) → parameter names
-  (`NF`, `r` in category `A`, never rounded) → comparison with the patched DIYABC. Points to settle: (a) `msp_varnelog.add_varnelog`
-  cuts `[tL, tF]` in one block while `seqCoal` cuts per segment between events of the population: equal only without an
-  intermediate event of that population, to be tested; (b) the demo simulates the bottleneck with `DiscreteTimeWrightFisher`,
-  whereas the discrete coalescent verdict (closed, §2) was established for large N and here N(0) = NF can be 2-200: ask whether
-  to keep DTWF; (c) the sizes must be rescaled (they go through `rescale_demography`), the times and `r` not.
+- **`VARNELOG` (logistic/Verhulst bottleneck exit, `tF VARNELOG pop NF r`, 24-27/11, syntax v22 08/12) — IMPLEMENTED and tested (796 tests
+  green), not yet validated against a patched DIYABC.** `bridge/varnelog.py` (`varnelog_segments`, `add_varnelog`, modes `harmonic`/`exact`),
+  `VarNeLogEvent`, parser + `check_scenario_logic` rules, `build_demography(..., varnelog_mode=)`, parameter names.
+  **Syntax v22 (supervisor's guide of 03/12)**: the line is written at the **founding time** `tF`, spelt like the founding `merge`/`split`;
+  its position in the header (before or after that line) is irrelevant. `_check_varnelog_events` (head of `check_scenario_logic`)
+  transcribes the block the v22 patch adds at the head of `ScenarioC::checklogic`: the `VARNELOG` lines are first moved right after the last
+  `sample` (as `read_events` does), then for each one: a `VARNE`/`VARNELOG` of the same pop before its founding → rejected; no founding
+  `merge x p`/`split p x y ra` → rejected; line time ≠ founding time → rejected (**textual** comparison, as the C++: `60` vs `60.0` is
+  rejected here, accepted by DIYABC). In `build_demography`: `tF` = the line's own time (`_founding_time` removed); `tL` =
+  `_most_recent_time_samples_pop` = **smallest** sample time of the pop (every lineage must be under Verhulst; not 0, to keep DIYABC's
+  cut on `[ts, tF]`); `NS` = K = the pop's **line-1 size**, never a `VarNeEvent` (one in `[ts, tF]` is now rejected) nor a sampling-time
+  size. `tL >= tF` raises at draw time (= DIYABC `exit(101)`: the prior must keep `tF > ts`).
+  `NF` category `N`, `r` category `B` (never rounded). Sizes go through `rescale_demography`, times and `r` do not (tested).
+  **Neither the C++ patch nor `msp_varnelog.py` is an oracle** (written by an unverified Claude agent, user 25/11). Oracles: Verhulst N(k)
+  by hand, `Σ 1/N(k)` by brute force per segment, pair-coalescence probability 1 − exp(−Σ 1/(2N(k))) vs msprime (20 000 replicates,
+  both modes compatible). **Analytic expectations (03/12, `tests/test_varnelog.py`)**: `E[T2] = Σ_j e^(−Λ_j)(1 − e^(−λ_j))/λ_j +
+  e^(−Λ_tF)·c·N_anc`, λ_j = 1/(c·N_j) (`_expected_T2`, checked against closed forms: constant size, two sizes, r → ∞) matches msprime's
+  mean tmrca (both modes, tL ∈ {0, 10}); `E[VAR] = μ·E[T2]` (SMM, msprime + `compute_VAR`) and `E[VAR_i] = μ_i(1 + p_i)/(1 − p_i)²·E[T2]`
+  per locus through the full MicroSat pipeline (`te1_modified`, `<A>` loci only: `<M>` has c = 0.5 and one shared tree per particle).
+  Mutation check (data without logistic, oracle with): A ≈ 31 σ (estimated, NF = 20, r = 0.05), B +7.4 σ (measured); B on two seed sets −1.16/−1.07 σ. `harmonic` (default) is
+  indistinguishable from `exact` at this precision. Open: (a) convention k = tF − 1 − t is the agent's, to confirm with the supervisor
+  (the oracles share it, they cannot settle it); (b) DIYABC cuts per
+  coalescence segment, we cut the whole `[tL, tF]` block: they differ only if another event of that pop lies in between, **which a serial
+  sample is** (samples at 0 and 20: DIYABC presumably cuts `[0, 20]` and `[20, tF]` separately; reading of `seqCoal`, untested); (c)
+  `DiscreteTimeWrightFisher` vs continuous coalescent at small `NF` (2-200); (d) `<M>`/`<X>`/`<Y>` expectation test, DNA (`MPD`) left out
+  (redundant: only the demography changed); (e) optional run with the patched DIYABC.
+
+- **Discrete coalescent at small N (`evalcriterium`) — to implement, own session (user decision, 02/12).** The 02/10 verdict
+  ("costs nothing", §2) only covers `Ne` 50-3000 on the ratio `π/S`; below ~10 gene copies a pair's coalescence probability
+  differs clearly between continuous (`1 − exp(−Σ 1/cN)`) and Wright-Fisher (`1 − Π(1 − 1/cN)`), the regime of `VARNELOG`
+  (`NF` 2-200) and of a strong `varNe`. Step 1, measure: official DIYABC `varNe` to N = 5/10/20/50 for ~10 generations vs our
+  pipeline, paired replay on absolute statistics (`HET`, `VAR`, `NSS`, `MPD`). Step 2 if a gap: msprime model list
+  (`DiscreteTimeWrightFisher` on small-N windows) — static, unlike DIYABC's per-segment `nLineages/N` switch; DTWF needs
+  `ploidy = 2` (to check in 1.4.2), blocking `<M>`/`<X>`/`<Y>`. Touches validated `ancestry_simulation`: sibling rule +
+  non-regression replay. Then amend `CLAUDE.md` ("valid for `Ne ≥ 50`").
 
 - **DIYABC `-o` crash on the supervisor's server (`migale`) — cause NOT found.** The leaks of `-o` are real but tiny and fixed (see §2,
   24/11): they cannot explain it. Remaining candidates, none tested: the heap-buffer-overflow when the parameter file starts with

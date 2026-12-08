@@ -6423,6 +6423,51 @@ Trois points à trancher ou à vérifier avant d'écrire du code :
    (un autre `sample`, par exemple) : lecture du code, non testée.
 2. La démo simule le goulot avec `DiscreteTimeWrightFisher` puis le coalescent standard. Le verdict « coalescent discret non répliqué » (`evalcriterium`) a été établi pour de grandes
    tailles ; ici N(0) = NF peut valoir 2 à 200. Régime à part, à demander à l'encadrant ; le verdict n'est pas rouvert sans mesure.
-3. **Le patch n'est pas dans le `master` du dépôt DIYABC** : le binaire officiel refuse `VARNELOG`. Valider contre le « vrai » DIYABC exige de compiler les sources modifiées.
+3. **Le patch n'est pas dans le `master` du dépôt DIYABC** : le binaire officiel refuse `VARNELOG`. **Correction (25/11, l'utilisateur) : le patch C++ et `msp_varnelog.py` ont été écrits par un agent Claude, sans vérification humaine : ce ne sont pas des oracles.** Les comparer ne prouve que leur concordance. Oracles retenus : N(k) calculé à la main, `Σ 1/N(k)` par boucle sur les générations (sans la forme fermée de la moyenne harmonique), et la probabilité de coalescence d'une paire 1 − exp(−Σ 1/(2N(k))) contre une simulation msprime (essai du 25/11 : modes `harmonic` et `exact` compatibles, 20 000 réplicats). Compiler le patch ne sert plus que de test de cohérence.
 
 Les tailles de ces segments doivent passer par `rescale_demography` (ce sont de vraies tailles, comme `varNe`), les temps et `r` non.
+
+## 2026-11-27 — `VARNELOG` : implémenté
+
+Fait, avec tests en vert (776) : `bridge/varnelog.py`, `VarNeLogEvent`, parseur et `check_scenario_logic`, `build_demography`, noms de paramètres.
+Décisions : `NS` = taille en vigueur avant le `VARNELOG` (dernier `VarNeEvent` de la même population, sinon taille initiale ; le `merge` ne transfère
+aucune taille ; **caduc depuis la syntaxe v22, voir 08/12**) ; `NF` catégorie `N`, `r` catégorie `B` (jamais arrondie, corrige la note du 24/11 qui disait `A`) ; mode `harmonic` par défaut, `exact` en option.
+Tests : oracles mathématiques indépendants (le patch C++ et `msp_varnelog.py` n'en sont pas) ; `build_demography` comparé à une démographie msprime
+construite à la main, dans les deux modes, avec `NS` issu d'un `VARNE`, avec rescale 0,5 (tailles seules) et avec un événement d'une autre population dans `[tL, tF]`.
+Pièges : `demography.sort_events()` avant `debug()` ; comparer les tailles **dans** la boucle sur les époques ; le test de mode se paramètre, il ne se duplique pas.
+Reste : convention k = tF − 1 − t à confirmer, découpe par bloc (nous) contre par segment (DIYABC), DTWF à petit `NF`, test d'effet MicroSat/DNA/mixte.
+
+## 2026-12-08 — `VARNELOG` : passage à la syntaxe v22 (ligne écrite au temps de fondation)
+
+Le guide de l'encadrant du 03/12 (`livrables_VARNELOG/guide_NF_Verhulst_operationnel_03-12-2026_v22.docx`, patch `diyabc_varnelog_v22.patch`)
+change la syntaxe : `tF VARNELOG pop NF r`, la ligne est écrite **au temps de fondation**, comme le `merge`/`split` qui fonde la population,
+avant ou après lui. Avant, le temps de la ligne était `tL` (début de la phase logistique) et la fondation était cherchée plus loin.
+
+Ce que fait le C++ v22, et qui a guidé la transcription :
+- fin de `read_events` : chaque événement `'L'` est retiré de sa place et réinséré **juste après le dernier `sample`**, son temps conservé dans `stF` ;
+- tête de `checklogic` : pour chaque `'L'`, parcours des événements suivants dans cette liste déplacée ; un `VARNE`/`VARNELOG` de la même
+  population avant la fondation → rejet ; aucune fondation → rejet ; temps de la fondation ≠ `stF` → rejet. La comparaison est **textuelle**
+  (nom de paramètre ou entier).
+
+Côté Python :
+- `_check_varnelog_events` (appelée en tête de `check_scenario_logic`) reconstruit la liste déplacée puis applique les trois règles (`for/else`
+  pour l'absence de fondation). L'ancienne branche, qui contrôlait la ligne à sa place dans le header, rejetait à tort une ligne écrite après
+  le `merge` (cas T1b) : `existing_pop` avait déjà perdu la population et la fondation était avant l'indice. La règle « population échantillonnée »
+  disparaît : une population fondée par un `merge`/`split` existe forcément. Premier jet : la condition extérieure portait aussi sur `VarNeEvent`
+  (deux `varne` légaux rejetés), le `else` était accroché au `if` et non au `for`, et la fonction n'était pas appelée ; tests attrapés.
+- `build_demography` : `tF` = temps de la ligne (`_founding_time` supprimée) ; `tL` = `_most_recent_time_samples_pop`, le **plus petit** temps
+  d'échantillonnage de la population (`min` sur une liste, `ValueError` si vide) ; `NS` = taille de la ligne 1 (`_size_in_force` ne cherche plus de `VarNeEvent`).
+
+Pourquoi `tL` = l'échantillon le plus récent (point qui a demandé une explication) : la taille est une propriété de la population, pas des
+échantillons ; toute lignée présente à t subit N(t). Avec des échantillons à 0 et 20, prendre `tL = 20` laisserait les lignées de l'échantillon
+du présent sous K entre 0 et 20 au lieu de Verhulst. Ne pas prendre 0 en dur non plus : avec un seul échantillon à 15, msprime donnerait la
+même généalogie, mais le découpage en 20 morceaux de `[0, tF]` diffère de celui de DIYABC sur `[15, tF]`. `NS` (= K) est l'asymptote, la taille
+d'aucun échantillon (le guide nomme ce paramètre `K4` pour éviter de le lire comme une taille actuelle).
+
+Erreur faite en route : un premier `_max_time_samples_pop` prenait le maximum ; les tests passaient car le test sériel attendait 20 et les oracles
+appelaient la fonction testée. Corrigé : valeur en dur dans les oracles, test paramétré sur un échantillon unique à 1/2/3 et `tL ∈ {0, 10}` dans
+`test_demography_builder_with_varnelog`. Tests réécrits en syntaxe v22 avec `check_scenario_logic` en tête (`test_varnelog.py` T2 compris) :
+796 tests verts.
+
+Reste ouvert : sur un scénario sériel, DIYABC découpe probablement par segment entre deux événements de la population (donc `[0, 20]` et
+`[20, tF]`), nous d'un bloc sur `[tL, tF]` ; comparaison avec le DIYABC patché v22 par rejeu apparié, avec un cas `ts > 0`.
