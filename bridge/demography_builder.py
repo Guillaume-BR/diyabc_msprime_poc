@@ -69,33 +69,6 @@ def evaluate_expression(expr: str, values: dict[str, float]) -> float:
         ) from None
 
 
-def _founding_time(scenario: Scenario, index: int, values: dict[str, float]) -> float:
-    """
-    Retourne le temps de fondation de la population dans un scenario contenant un événement Varnelog.
-
-    Args:
-        scenario: Le scenario considéré
-        index: L'index de l'évènement varnelog considéré dans la liste des événements du scénario
-        values: Les valeurs des priors pour les paramètres du scénario
-
-    Returns:
-        Le temps de fondation
-
-    Raises:
-        Si la population n'est formée par aucun évènement antérieur en temps forward.
-
-
-    """
-    event = scenario.events[index]
-    for e in scenario.events[index + 1 :]:
-        if isinstance(e, (MergeEvent, SplitEvent)) and e.derived_pop == event.pop:
-            return evaluate_expression(e.time_expr, values)
-    raise ValueError(
-        f"La population {event.pop} n'est pas fondée dans le scénario {scenario.index} "
-        f"par un évènement postérieur au VarNeLogEvent."
-    )
-
-
 def _size_in_force(scenario: Scenario, index: int, values: dict[str, float]) -> float:
     """
     Renvoie la population initiale correspondant à la population stable à l'issue d'un
@@ -111,9 +84,6 @@ def _size_in_force(scenario: Scenario, index: int, values: dict[str, float]) -> 
         La population résultante du Varnelog : NS.
     """
     event = scenario.events[index]
-    for e in reversed(scenario.events[:index]):
-        if isinstance(e, VarNeEvent) and e.pop == event.pop:
-            return evaluate_expression(e.new_size_expr, values)
     n_declared = len(scenario.initial_pop_size_exprs)
     if not 1 <= event.pop <= n_declared:
         raise ValueError(
@@ -121,6 +91,32 @@ def _size_in_force(scenario: Scenario, index: int, values: dict[str, float]) -> 
             f"({n_declared} tailles dans le scénario {scenario.index})."
         )
     return evaluate_expression(scenario.initial_pop_size_exprs[event.pop - 1], values)
+
+
+def _most_recent_time_samples_pop(
+    scenario: Scenario, values: dict[str, float], pop: int
+) -> float:
+    """
+    Renvoie le temps le plus récent parmi les échantillons du scénario.
+
+    Args:
+        scenario : Le scénario contenant les échantillons
+        values : Les valeurs du prior pour ce scénario
+        pop : L'indice de la population pour laquelle chercher le temps maximum
+
+    Returns:
+        Le temps le plus récent parmi les échantillons du scénario.
+    """
+    times = [
+        evaluate_expression(e.time_expr, values)
+        for e in scenario.events
+        if isinstance(e, SampleEvent) and e.pop == pop
+    ]
+    if not times:
+        raise ValueError(
+            f"Aucun échantillon trouvé pour la population {pop} dans le scénario {scenario.index}."
+        )
+    return min(times)
 
 
 def build_demography(
@@ -145,7 +141,7 @@ def build_demography(
         NotImplementedError: Si scenario contient un type d'événement
             non géré.
     """
-    # n_pops = len(scenario.initial_pop_size_exprs)
+
     demography = msprime.Demography()
 
     for i, size_expr in enumerate(scenario.initial_pop_size_exprs, start=1):
@@ -216,15 +212,15 @@ def build_demography(
 
         if isinstance(event, VarNeLogEvent):
             time_start = time
-            time_found = _founding_time(scenario, i, values)
+            time_sampling = _most_recent_time_samples_pop(scenario, values, event.pop)
             NS = _size_in_force(scenario, i, values)
             NF = evaluate_expression(event.founder_size_expr, values)
             r = evaluate_expression(event.growth_rate, values)
             add_varnelog(
                 demography=demography,
                 pop=f"pop{event.pop}",
-                tL=time_start,
-                tF=time_found,
+                tL=time_sampling,
+                tF=time_start,
                 NF=NF,
                 NS=NS,
                 r=r,

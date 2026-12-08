@@ -207,7 +207,9 @@ def add_varnelog(
 
     """
     if tL >= tF:
-        raise ValueError("VARNELOG : il faut tL < tF")
+        raise ValueError(
+            "VARNELOG : la fondation tF doit être plus ancienne que l'échantillon le plus récent tL de la population"
+        )
     if mode == "harmonic":
         for a, _, Nh in varnelog_segments(tL, tF, tF, NF, NS, r, K):
             # On modifie la population en la laissant stable sur l'intervalle de temps.

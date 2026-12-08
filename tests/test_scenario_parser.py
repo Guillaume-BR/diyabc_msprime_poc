@@ -103,6 +103,16 @@ def test_scenario2_events(header_text):
     )
 
 
+# Tests pour les événèments Split :
+def test_parse_header_scenarios_with_wrong_split_format(header_text):
+    # Ajout d'un scénario avec un split mal formé
+    header_text_with_wrong_split = header_text.replace(
+        "t11 split 1 3 2 ra", "t11 split 1 3 2"
+    )
+    with pytest.raises(ValueError, match="SplitEvent mal formé"):
+        parse_header_scenarios(header_text_with_wrong_split)
+
+
 def test_parse_event_line_three_population_split():
     line = "t1 split 5 1 2 3 r1 r2"
     event = _parse_event_line(line)
@@ -130,6 +140,7 @@ def test_parse_event_line_with_split_wrong_format():
         _parse_event_line(line)
 
 
+# Tests pour les événements migration (mig/smig)
 def test_parse_event_line_with_mig():
     line1 = "t1 mig 0 1 m01"
     event = _parse_event_line(line1)
@@ -157,6 +168,7 @@ def test_parse_event_line_with_wrong_mig():
         _parse_event_line(line2)
 
 
+# Tests pour les évnèments bottleneck (bn/ibn):
 def test_parse_event_line_with_btn():
     line1 = "t1 bn 0 pbn"
     event = _parse_event_line(line1)
@@ -187,6 +199,7 @@ def test_parse_event_line_with_wrong_btn():
         _parse_event_line(line2)
 
 
+# Tests pour les événènemets varnelog :
 def test_parse_event_line_with_varnelog():
     line1 = "t1 varnelog 0 NF1 r1"
     event = _parse_event_line(line1)
@@ -211,6 +224,15 @@ def test_parse_event_line_with_wrong_varnelog():
         match="VarNeLogEvent mal formé : 't1 varnelog pop0 NF1 r1'. La population",
     ):
         _parse_event_line(line2)
+
+
+# Tests sur le parser des scénarios :
+def test_split_scenario_blocks(header_text_te1):
+    """Vérifie que le parser de scénarios découpe correctement le bloc header
+    en sous-blocs par scénario, même si les scénarios sont séparés par des
+    lignes vides ou des commentaires."""
+    results = split_scenario_blocks(header_text_te1)
+    assert len(results) == 2
 
 
 def test_parse_header_scenarios(header_text_te1):
@@ -239,23 +261,7 @@ def test_parse_header_scenario_with_wrong_key_word():
         parse_header_scenarios(header_text)
 
 
-def test_parse_header_scenarios_with_wrong_split_format(header_text):
-    # Ajout d'un scénario avec un split mal formé
-    header_text_with_wrong_split = header_text.replace(
-        "t11 split 1 3 2 ra", "t11 split 1 3 2"
-    )
-    with pytest.raises(ValueError, match="SplitEvent mal formé"):
-        parse_header_scenarios(header_text_with_wrong_split)
-
-
-def test_split_scenario_blocks(header_text_te1):
-    """Vérifie que le parser de scénarios découpe correctement le bloc header
-    en sous-blocs par scénario, même si les scénarios sont séparés par des
-    lignes vides ou des commentaires."""
-    results = split_scenario_blocks(header_text_te1)
-    assert len(results) == 2
-
-
+# Tests sur la logique des scénarios
 def test_check_scenario_logic():
     for dir in REFERENCE_DIR.iterdir():
         if dir.is_dir():
@@ -264,6 +270,20 @@ def test_check_scenario_logic():
             scenarios = parse_header_scenarios(header_text)
             for s in scenarios:
                 assert check_scenario_logic(s) is None
+
+
+def test_check_scenario_logic_with_two_varne():
+    block = """
+        scenario 1 [0.16667] (5)
+        N1 N2 N3 N4
+        0 sample 1
+        0 sample 2
+        t1 varne 2 N5
+        t2 varne 2 N6
+        t3  merge 1 2
+        """
+    scenario = parse_scenario_block(block)
+    assert check_scenario_logic(scenario) is None
 
 
 def test_check_scenario_logic_with_wrong_merge():
@@ -308,13 +328,31 @@ def test_check_scenario_logic_with_wrong_varne():
 
 
 def test_check_scenario_logic_with_valid_varnelog():
+    """Vérifie que le scénario avec le varnelog passe bien en inversant bien les
+    lignes de fodation du varnelog et le merge de la population dérivée.
+    """
+    # AVec un merge après le varnelog
     block = """
         scenario 1 [0.16667] (5)
         N1 N2 N3 N4
         0 sample 1
         0 sample 2
-        t1  VARNELOG 2 NF r 
         t2  merge 1 2
+        t2  VARNELOG 2 NF r 
+        """
+    scenario = parse_scenario_block(block)
+    assert check_scenario_logic(scenario) is None
+
+    # Avec un split après le varnelog
+    block = """
+        scenario 1 [0.16667] (5)
+        N1 N2 N3 N4
+        0 sample 1
+        0 sample 2
+        0 sample 3
+        t2  split 2 1 3 ra
+        t2  VARNELOG 2 NF r
+        t3 merge 1 3
         """
     scenario = parse_scenario_block(block)
     assert check_scenario_logic(scenario) is None
@@ -330,7 +368,20 @@ def test_check_scenario_logic_varnelog_population_not_sampled():
         t2  merge 1 2
         """
     scenario = parse_scenario_block(block)
-    with pytest.raises(ValueError, match="La population 2"):
+    with pytest.raises(ValueError, match="La population 2 est fondée à t1"):
+        check_scenario_logic(scenario)
+
+    # Avec des valeurs numériques
+    block = """
+        scenario 1 [0.16667] (5)
+        N1 N2 N3 N4
+        0 sample 1
+        0 sample 3
+        30  VARNELOG 2 NF r 
+        60  merge 1 2
+        """
+    scenario = parse_scenario_block(block)
+    with pytest.raises(ValueError, match="La population 2 est fondée à 30"):
         check_scenario_logic(scenario)
 
 
@@ -340,11 +391,11 @@ def test_check_scenario_logic_varnelog_population_not_derived():
         N1 N2 N3 N4
         0 sample 1
         0 sample 2
-        t1  VARNELOG 2 NF r 
+        t2  VARNELOG 2 NF r 
         t2  merge 2 1
         """
     scenario = parse_scenario_block(block)
-    with pytest.raises(ValueError, match="n'est fondée par aucun évènement"):
+    with pytest.raises(ValueError, match="La population 2 doit être fondée plus tard"):
         check_scenario_logic(scenario)
 
 
@@ -357,7 +408,7 @@ def test_check_scenario_logic_varnelog_population_not_derived2():
         t1  VARNELOG 2 NF r 
         """
     scenario = parse_scenario_block(block)
-    with pytest.raises(ValueError, match="n'est fondée par aucun évènement"):
+    with pytest.raises(ValueError, match="La population 2 doit être fondée plus tard"):
         check_scenario_logic(scenario)
 
 
@@ -367,12 +418,12 @@ def test_check_scenario_parser_with_varne_before_varnelog_foundation():
         N1 N2 N3 N4
         0 sample 1
         0 sample 2
-        t1  VARNELOG 2 NF r
+        t2  VARNELOG 2 NF r
         t1b varne 2 N5 
         t2  merge 1 2
         """
     scenario = parse_scenario_block(block)
-    with pytest.raises(ValueError, match="avant la fondation de la population"):
+    with pytest.raises(ValueError, match="Un VARNE/VARNELOG de la population 2"):
         check_scenario_logic(scenario)
 
 
@@ -387,7 +438,7 @@ def test_check_scenario_parser_with_varnelog_before_varnelog_foundation():
         t2  merge 1 2
         """
     scenario = parse_scenario_block(block)
-    with pytest.raises(ValueError, match="avant la fondation de la population"):
+    with pytest.raises(ValueError, match="Un VARNE/VARNELOG de la population 2"):
         check_scenario_logic(scenario)
 
 

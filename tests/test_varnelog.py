@@ -165,15 +165,13 @@ def test_varnelog_segments_with_negative_NS():
 
 def test_add_varnelog_with_inversed_time():
     demography = msprime.Demography()
-    with pytest.raises(ValueError, match="VARNELOG : il faut tL < tF"):
+    with pytest.raises(ValueError, match="la fondation tF doit être plus ancienne"):
         add_varnelog(
             demography=demography, pop="pop3", tL=4, tF=3, NF=3, NS=3, r=2, K=3
         )
 
 
 # Tests concernant add_varnelog
-
-
 def _build_demography(tL, tF, NF, NS, r, mode):
     demography = msprime.Demography()
     demography.add_population(name="pop1", initial_size=NS)
@@ -525,7 +523,7 @@ def test_expected_T2_link_VAR():
         N1 N2
         0 sample 1
         0 sample 2
-        t1  VARNELOG 1 NF r 
+        t2  VARNELOG 1 NF r 
         t2  merge 2 1
         """
     scenario = parse_scenario_block(block)
@@ -577,7 +575,7 @@ def test_expected_T2_complete_pipeline(microsat_context_te1_modified):
         0 sample 2
         0 sample 3 
         0 sample 4
-        t1 VARNELOG 1 NF r
+        t2 VARNELOG 1 NF r
         t2 merge 2 1
         t3 merge 2 3
         t4 merge 2 4

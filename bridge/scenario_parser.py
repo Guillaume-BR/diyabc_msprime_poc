@@ -284,6 +284,61 @@ def parse_header_scenarios(header_text: str) -> list[Scenario]:
     return scenarios
 
 
+def _check_varnelog_events(scenario: Scenario) -> None:
+    """Vérifie les lignes VARNELOG d'un scénario (patch DIYABC v22, ScenarioC::checklogic).
+
+    Comme DIYABC (fin de read_events), chaque VARNELOG est d'abord déplacé juste
+    après le dernier `sample` : la position de la ligne dans le header, avant ou
+    après sa fondation, est donc indifférente. Pour chaque VARNELOG, on cherche
+    ensuite la fondation de sa population parmi les événements qui suivent.
+
+    Args:
+        scenario: Le scénario à vérifier.
+
+    Raises:
+        ValueError: Si un VARNE/VARNELOG de la même population précède sa
+            fondation, si la population n'est fondée par aucun merge/split, ou
+            si le temps de la ligne VARNELOG diffère (comparaison textuelle) de
+            celui de l'événement fondateur.
+    """
+    list_events = [e for e in scenario.events if not isinstance(e, VarNeLogEvent)]
+    list_varnelog_events = [e for e in scenario.events if isinstance(e, VarNeLogEvent)]
+    idx_last_sample = max(
+        (i for i, e in enumerate(list_events) if isinstance(e, SampleEvent)), default=-1
+    )
+    list_events_modified = (
+        list_events[: idx_last_sample + 1]
+        + list_varnelog_events
+        + list_events[idx_last_sample + 1 :]
+    )
+
+    for i, e in enumerate(list_events_modified):
+        if isinstance(e, VarNeLogEvent):
+            time_event = e.time_expr
+            pop_event = e.pop
+            for j in range(i + 1, len(list_events_modified)):
+                e2 = list_events_modified[j]
+
+                if isinstance(e2, (VarNeLogEvent, VarNeEvent)) and e2.pop == pop_event:
+                    raise ValueError(
+                        f"Le scénario {scenario.index} est mal formé. Un VARNE/VARNELOG de la population {pop_event} précède sa fondation."
+                    )
+                if (
+                    isinstance(e2, (MergeEvent, SplitEvent))
+                    and e2.derived_pop == pop_event
+                ):
+                    if e2.time_expr != time_event:
+                        raise ValueError(
+                            f"Le scénario {scenario.index} est mal formé. La population {pop_event} est fondée à {time_event} mais fusionne ou se divise à {e2.time_expr}."
+                        )
+                    else:
+                        break
+            else:
+                raise ValueError(
+                    f"Le scénario {scenario.index} est mal formé. La population {pop_event} doit être fondée plus tard (merge x p ou split p x y ra)."
+                )
+
+
 def check_scenario_logic(scenario: Scenario) -> None:
     """
     Détermine si un scénario est valide d'un point de vu logique :
@@ -295,8 +350,9 @@ def check_scenario_logic(scenario: Scenario) -> None:
 
     Raises : Lève une ValueError si le scénario n'est pas logique.
     """
+    _check_varnelog_events(scenario)
     existing_pop = set()
-    for i, event in enumerate(scenario.events):
+    for event in scenario.events:
         if isinstance(event, SampleEvent):
             existing_pop.add(event.pop)
 
@@ -323,25 +379,7 @@ def check_scenario_logic(scenario: Scenario) -> None:
             )
 
         if isinstance(event, VarNeLogEvent):
-            if event.pop not in existing_pop:
-                raise ValueError(
-                    f"Le scénario {scenario.index} est mal formé. La population {event.pop} de l'évènement {event!r} n'est pas échantillonnée."
-                )
-            # On regarde parmi les évènements arrivant après.
-            for e in scenario.events[i + 1 :]:
-                if (
-                    isinstance(e, (MergeEvent, SplitEvent))
-                    and e.derived_pop == event.pop
-                ):
-                    break
-                if isinstance(e, (VarNeEvent, VarNeLogEvent)) and e.pop == event.pop:
-                    raise ValueError(
-                        f"Un évènenement {type(e).__name__} ne peut avoir lieu avant la fondation de la population."
-                    )
-            else:
-                raise ValueError(
-                    f"La population {event.pop} n'est fondée par aucun évènement Merge ou Split"
-                )
+            continue  # VarNeLogEvent est géré par _check_varnelog_events
         if isinstance(event, SplitEvent):
             if event.derived_pop not in existing_pop:
                 raise ValueError(
