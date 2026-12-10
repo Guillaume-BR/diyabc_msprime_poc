@@ -2,6 +2,8 @@
 human, exactement les événements qu'on a décortiqués à la main avec le mentor
 (voir notes/exploration.md) pour les scénarios 1, 2 et 4."""
 
+from dataclasses import dataclass
+
 import pytest
 
 from bridge.header_dataclasses import (
@@ -9,11 +11,13 @@ from bridge.header_dataclasses import (
     MergeEvent,
     MigrationEvent,
     SampleEvent,
+    Scenario,
     SplitEvent,
     VarNeEvent,
     VarNeLogEvent,
 )
 from bridge.scenario_parser import (
+    _check_existing_populations,
     _parse_event_line,
     check_scenario_logic,
     parse_header_scenarios,
@@ -103,14 +107,50 @@ def test_scenario2_events(header_text):
     )
 
 
-# Tests pour les événèments Split :
-def test_parse_header_scenarios_with_wrong_split_format(header_text):
-    # Ajout d'un scénario avec un split mal formé
-    header_text_with_wrong_split = header_text.replace(
-        "t11 split 1 3 2 ra", "t11 split 1 3 2"
-    )
-    with pytest.raises(ValueError, match="SplitEvent mal formé"):
-        parse_header_scenarios(header_text_with_wrong_split)
+# Tests sur _parse_event_line
+params = [
+    ("0", "Ligne d'événement mal formée :"),
+    ("0 sample", "Il faut un et un seul argument : 'population'"),
+    ("0 sample 1 30", "Il faut un et un seul argument : 'population'"),
+    ("0 sample a", "La population concernée doit être un entier."),
+    ("0 merge", "Il faut deux arguments :"),
+    ("0 merge 1 a", "Les populations concernées doivent être des entiers."),
+    ("0 merge a 1", "Les populations concernées doivent être des entiers."),
+    ("0 varne", "Il faut deux arguments :"),
+    ("0 varne a b", "La population concernée doit être un entier."),
+    ("t1 split 5 1 2 3 r1", "SplitEvent mal formé"),
+    (
+        "t1 split 5 1",
+        "Au moins deux populations ancestrales sont attendues pour un événement split",
+    ),
+    ("t1 split 5 a 2 3 r1 r2", "SplitEvent mal formé"),
+    ("t1 mig 0 1 2 m01", "MigrationEvent mal formé : 't1 mig 0 1 2 m01'"),
+    ("t1 mig pop0 1 m01", "Les populations concernées"),
+    ("t1 smig 0 1 2 m01", "MigrationEvent mal formé : 't1 smig 0 1 2 m01'"),
+    ("t1 smig pop0 1 m01", "Les populations concernées"),
+    ("t1 bn 0 1 pbn", "BottleneckEvent mal formé : 't1 bn 0 1 pbn'"),
+    ("t1 ibn 0 1 pbn", "BottleneckEvent mal formé : 't1 ibn 0 1 pbn'"),
+    ("t1 bn pop0 pbn", "La population concernée doit être un entier."),
+    ("t1 ibn pop0 pbn", "La population concernée doit être un entier."),
+    (
+        "t1 varnelog 0 NF1",
+        "VarNeLogEvent mal formé : 't1 varnelog 0 NF1'. Il faut trois arguments",
+    ),
+    ("t1 varnelog pop0 NF1 r1", "VarNeLogEvent mal formé : 't1 varnelog pop0 NF1 r1'."),
+]
+
+
+@pytest.mark.parametrize("line,message", params)
+def test_parse_event_line_with_wrong_line(line, message):
+    line = line
+    with pytest.raises(ValueError, match=message):
+        _parse_event_line(line)
+
+
+def test_parse_event_line_with_not_implemented_action():
+    line = "t1 coucou pop0 NF1 r1"
+    with pytest.raises(NotImplementedError, match="Action 'coucou'"):
+        _parse_event_line(line)
 
 
 def test_parse_event_line_three_population_split():
@@ -121,23 +161,6 @@ def test_parse_event_line_three_population_split():
     assert event.derived_pop == 5
     assert event.ancestral_pops == [1, 2, 3]
     assert event.admixture_rates == ["r1", "r2"]
-
-
-def test_parse_event_line_with_split_wrong_format():
-    line = "t1 split 5 1 2 3 r1"
-    with pytest.raises(ValueError, match="SplitEvent mal formé"):
-        _parse_event_line(line)
-
-    line = "t1 split 5 1"
-    with pytest.raises(
-        ValueError,
-        match="Au moins deux populations ancestrales sont attendues pour un événement split",
-    ):
-        _parse_event_line(line)
-
-    line = line = "t1 split 5 a 2 3 r1 r2"
-    with pytest.raises(ValueError, match="SplitEvent mal formé"):
-        _parse_event_line(line)
 
 
 # Tests pour les événements migration (mig/smig)
@@ -156,19 +179,7 @@ def test_parse_event_line_with_mig():
     assert event.symmetric
 
 
-def test_parse_event_line_with_wrong_mig():
-    line1 = "t1 mig 0 1 2 m01"
-    with pytest.raises(
-        ValueError, match="MigrationEvent mal formé : 't1 mig 0 1 2 m01'"
-    ):
-        _parse_event_line(line1)
-
-    line2 = "t1 mig pop0 1 m01"
-    with pytest.raises(ValueError, match="Les populations concernées"):
-        _parse_event_line(line2)
-
-
-# Tests pour les évnèments bottleneck (bn/ibn):
+# Tests pour les événements bottleneck (bn/ibn):
 def test_parse_event_line_with_btn():
     line1 = "t1 bn 0 pbn"
     event = _parse_event_line(line1)
@@ -187,18 +198,6 @@ def test_parse_event_line_with_btn():
     assert event.proportion is None
 
 
-def test_parse_event_line_with_wrong_btn():
-    line1 = "t1 bn 0 1 pbn"
-    with pytest.raises(ValueError, match="BottleneckEvent mal formé : 't1 bn 0 1 pbn'"):
-        _parse_event_line(line1)
-
-    line2 = "t1 bn pop0 pbn"
-    with pytest.raises(
-        ValueError, match="La population concernée doit être un entier."
-    ):
-        _parse_event_line(line2)
-
-
 # Tests pour les événènemets varnelog :
 def test_parse_event_line_with_varnelog():
     line1 = "t1 varnelog 0 NF1 r1"
@@ -210,23 +209,7 @@ def test_parse_event_line_with_varnelog():
     assert event.growth_rate == "r1"
 
 
-def test_parse_event_line_with_wrong_varnelog():
-    line1 = "t1 varnelog 0 NF1"
-    with pytest.raises(
-        ValueError,
-        match="VarNeLogEvent mal formé : 't1 varnelog 0 NF1'. Il faut trois arguments",
-    ):
-        _parse_event_line(line1)
-
-    line2 = "t1 varnelog pop0 NF1 r1"
-    with pytest.raises(
-        ValueError,
-        match="VarNeLogEvent mal formé : 't1 varnelog pop0 NF1 r1'. La population",
-    ):
-        _parse_event_line(line2)
-
-
-# Tests sur le parser des scénarios :
+# Tests sur split_scenario_block :
 def test_split_scenario_blocks(header_text_te1):
     """Vérifie que le parser de scénarios découpe correctement le bloc header
     en sous-blocs par scénario, même si les scénarios sont séparés par des
@@ -235,6 +218,7 @@ def test_split_scenario_blocks(header_text_te1):
     assert len(results) == 2
 
 
+# Tests sur parse_header_scenarios
 def test_parse_header_scenarios(header_text_te1):
     results = parse_header_scenarios(header_text_te1)
     assert len(results) == 2
@@ -261,11 +245,196 @@ def test_parse_header_scenario_with_wrong_key_word():
         parse_header_scenarios(header_text)
 
 
-# Tests sur la logique des scénarios
+def test_parse_header_scenarios_with_wrong_split_format(header_text):
+    # Ajout d'un scénario avec un split mal formé pour voir
+    # si la garde fonctionne dans _parse_header_scenario
+    header_text_with_wrong_split = header_text.replace(
+        "t11 split 1 3 2 ra", "t11 split 1 3 2"
+    )
+    with pytest.raises(ValueError, match="SplitEvent mal formé"):
+        parse_header_scenarios(header_text_with_wrong_split)
+
+
+# tests sur l'existence de populations
+
+
+@dataclass
+class FakeEvent:
+    """Type d'événement absent de _POP_FIELDS_BY_EVENT."""
+
+    time_expr: str
+    pop: int
+
+
+params = [
+    (
+        Scenario(
+            index=1,
+            weight=1,
+            initial_pop_size_exprs=["N1", "N2", "N3", "N4"],
+            events=[SampleEvent(time_expr="t", pop=0)],
+        ),
+        ValueError,
+        "La population 0",
+    ),
+    (
+        Scenario(
+            index=1,
+            weight=1,
+            initial_pop_size_exprs=["N1", "N2", "N3", "N4"],
+            events=[SampleEvent(time_expr="t", pop=5)],
+        ),
+        ValueError,
+        "La population 5",
+    ),
+    (
+        Scenario(
+            index=1,
+            weight=1,
+            initial_pop_size_exprs=["N1", "N2", "N3", "N4"],
+            events=[MergeEvent(time_expr="t", ancestral_pop=5, derived_pop=2)],
+        ),
+        ValueError,
+        "La population 5",
+    ),
+    (
+        Scenario(
+            index=1,
+            weight=1,
+            initial_pop_size_exprs=["N1", "N2", "N3", "N4"],
+            events=[MergeEvent(time_expr="t", ancestral_pop=2, derived_pop=5)],
+        ),
+        ValueError,
+        "La population 5",
+    ),
+    (
+        Scenario(
+            index=1,
+            weight=1,
+            initial_pop_size_exprs=["N1", "N2", "N3", "N4"],
+            events=[
+                SplitEvent(
+                    time_expr="t",
+                    derived_pop=5,
+                    ancestral_pops=[1, 2],
+                    admixture_rates=[0.2],
+                )
+            ],
+        ),
+        ValueError,
+        "La population 5",
+    ),
+    (
+        Scenario(
+            index=1,
+            weight=1,
+            initial_pop_size_exprs=["N1", "N2", "N3", "N4"],
+            events=[
+                SplitEvent(
+                    time_expr="t",
+                    derived_pop=1,
+                    ancestral_pops=[2, 5],
+                    admixture_rates=[0.2],
+                )
+            ],
+        ),
+        ValueError,
+        "La population 5",
+    ),
+    (
+        Scenario(
+            index=1,
+            weight=1,
+            initial_pop_size_exprs=["N1", "N2", "N3", "N4"],
+            events=[
+                MigrationEvent(
+                    time_expr="t", symmetric=True, source=1, dest=5, migration_rate="r"
+                )
+            ],
+        ),
+        ValueError,
+        "La population 5",
+    ),
+    (
+        Scenario(
+            index=1,
+            weight=1,
+            initial_pop_size_exprs=["N1", "N2", "N3", "N4"],
+            events=[
+                MigrationEvent(
+                    time_expr="t", symmetric=True, source=5, dest=1, migration_rate="r"
+                )
+            ],
+        ),
+        ValueError,
+        "La population 5",
+    ),
+    (
+        Scenario(
+            index=1,
+            weight=1,
+            initial_pop_size_exprs=["N1", "N2", "N3", "N4"],
+            events=[
+                BottleneckEvent(
+                    time_expr="t",
+                    pop=5,
+                    instantaneous=False,
+                    proportion=0.2,
+                    strength=None,
+                )
+            ],
+        ),
+        ValueError,
+        "La population 5",
+    ),
+    (
+        Scenario(
+            index=1,
+            weight=1,
+            initial_pop_size_exprs=["N1", "N2", "N3", "N4"],
+            events=[VarNeEvent(time_expr="t", pop=5, new_size_expr="t1")],
+        ),
+        ValueError,
+        "La population 5",
+    ),
+    (
+        Scenario(
+            index=1,
+            weight=1,
+            initial_pop_size_exprs=["N1", "N2", "N3", "N4"],
+            events=[
+                VarNeLogEvent(
+                    time_expr="t", pop=5, founder_size_expr="NS", growth_rate="ra"
+                )
+            ],
+        ),
+        ValueError,
+        "La population 5",
+    ),
+    (
+        Scenario(
+            index=1,
+            weight=1,
+            initial_pop_size_exprs=["N1", "N2", "N3", "N4"],
+            events=[FakeEvent(time_expr="t", pop=2)],
+        ),
+        TypeError,
+        "FakeEvent absent de",
+    ),
+]
+
+
+@pytest.mark.parametrize("scenario,ErrorType,message", params)
+def test_check_existing_populations(scenario, ErrorType, message):
+    n_pop = len(scenario.initial_pop_size_exprs)
+    with pytest.raises(ErrorType, match=message):
+        _check_existing_populations(scenario, n_pop)
+
+
 def test_check_scenario_logic():
-    for dir in REFERENCE_DIR.iterdir():
-        if dir.is_dir():
-            path_header = REFERENCE_DIR / dir / "headerRF.txt"
+    for directory in REFERENCE_DIR.iterdir():
+        if directory.is_dir():
+            path_header = directory / "headerRF.txt"
             header_text = path_header.read_text()
             scenarios = parse_header_scenarios(header_text)
             for s in scenarios:
@@ -293,10 +462,10 @@ def test_check_scenario_logic_with_wrong_merge():
         N1 N2 N3 N4
         0 sample 1
         0 sample 2
-        t1 merge 2 15
+        t1 merge 2 3
         """
     scenario = parse_scenario_block(block)
-    with pytest.raises(ValueError, match="La population dérivée 15"):
+    with pytest.raises(ValueError, match="La population dérivée 3"):
         check_scenario_logic(scenario)
 
     # pop dérivée = pop_ancestrale
@@ -320,10 +489,10 @@ def test_check_scenario_logic_with_wrong_varne():
         N1 N2 N3 N4
         0 sample 1
         0 sample 2
-        t1 varne 14 Na
+        t1 varne 3 Na
         """
     scenario = parse_scenario_block(block)
-    with pytest.raises(ValueError, match="La population 14 de l'évènement"):
+    with pytest.raises(ValueError, match="n'est pas échantillonnée"):
         check_scenario_logic(scenario)
 
 
@@ -358,7 +527,7 @@ def test_check_scenario_logic_with_valid_varnelog():
     assert check_scenario_logic(scenario) is None
 
 
-def test_check_scenario_logic_varnelog_population_not_sampled():
+def test_check_scenario_logic_varnelog_time_differs_from_foundation():
     block = """
         scenario 1 [0.16667] (5)
         N1 N2 N3 N4
@@ -385,34 +554,39 @@ def test_check_scenario_logic_varnelog_population_not_sampled():
         check_scenario_logic(scenario)
 
 
-def test_check_scenario_logic_varnelog_population_not_derived():
-    block = """
+params = [
+    (
+        """
         scenario 1 [0.16667] (5)
         N1 N2 N3 N4
         0 sample 1
         0 sample 2
         t2  VARNELOG 2 NF r 
         t2  merge 2 1
+        """,
+        "La population 2 doit être fondée plus tard",
+    ),
+    (
         """
-    scenario = parse_scenario_block(block)
-    with pytest.raises(ValueError, match="La population 2 doit être fondée plus tard"):
-        check_scenario_logic(scenario)
-
-
-def test_check_scenario_logic_varnelog_population_not_derived2():
-    block = """
         scenario 1 [0.16667] (5)
         N1 N2 N3 N4
         0 sample 1
         0 sample 2
         t1  VARNELOG 2 NF r 
-        """
+        """,
+        "La population 2 doit être fondée plus tard",
+    ),
+]
+
+
+@pytest.mark.parametrize("block,message", params)
+def test_check_scenario_logic_varnelog_population_not_derived(block, message):
     scenario = parse_scenario_block(block)
-    with pytest.raises(ValueError, match="La population 2 doit être fondée plus tard"):
+    with pytest.raises(ValueError, match=message):
         check_scenario_logic(scenario)
 
 
-def test_check_scenario_parser_with_varne_before_varnelog_foundation():
+def test_check_scenario_logic_with_varne_before_varnelog_foundation():
     block = """
         scenario 1 [0.16667] (5)
         N1 N2 N3 N4
@@ -427,7 +601,7 @@ def test_check_scenario_parser_with_varne_before_varnelog_foundation():
         check_scenario_logic(scenario)
 
 
-def test_check_scenario_parser_with_varnelog_before_varnelog_foundation():
+def test_check_scenario_logic_with_varnelog_before_varnelog_foundation():
     block = """
         scenario 1 [0.16667] (5)
         N1 N2 N3 N4
@@ -448,10 +622,10 @@ def test_check_scenario_logic_with_wrong_bottleneck():
         N1 N2 N3 N4
         0 sample 1
         0 sample 2
-        t1 bn 12 Na
+        t1 bn 3 Na
         """
     scenario = parse_scenario_block(block)
-    with pytest.raises(ValueError, match="La population 12 de l'évènement"):
+    with pytest.raises(ValueError, match="n'est pas échantillonnée"):
         check_scenario_logic(scenario)
 
 
@@ -462,10 +636,10 @@ def test_check_scenario_logic_with_wrong_split():
         N1 N2 N3 N4
         0 sample 1
         0 sample 2
-        t1 split 7 4 2 ra
+        t1 split 3 4 2 ra
         """
     scenario = parse_scenario_block(block)
-    with pytest.raises(ValueError, match="La population dérivée 7"):
+    with pytest.raises(ValueError, match="La population dérivée 3"):
         check_scenario_logic(scenario)
 
     # Pop ancestrales égales
@@ -482,7 +656,7 @@ def test_check_scenario_logic_with_wrong_split():
 
 
 def test_check_scenario_logic_with_wrong_mig():
-    # Pop dérivée non échantillonnée
+    # Source non échantillonnée
     block = """
         scenario 1 [0.16667] (4)
         N1 N2 N3 N4
@@ -494,7 +668,7 @@ def test_check_scenario_logic_with_wrong_mig():
     with pytest.raises(ValueError, match="Les populations source et dérivé"):
         check_scenario_logic(scenario)
 
-    # Pop ancestrales égales
+    # source = dest
     block = """
         scenario 1 [0.16667] (4)
         N1 N2 N3 N4
@@ -521,4 +695,15 @@ def test_check_scenario_logic_with_wrong_final_ancestral_pop():
         """
     scenario = parse_scenario_block(block)
     with pytest.raises(ValueError, match="Nombre de populations ancestrales :"):
+        check_scenario_logic(scenario)
+
+
+def test_check_scenario_logic_without_sample():
+    block = """
+        scenario 1 [0.16667] (4)
+        N1 N2 N3 N4
+        t1 merge 1 2
+        """
+    scenario = parse_scenario_block(block)
+    with pytest.raises(ValueError, match="Aucune population n'est échantillonnée."):
         check_scenario_logic(scenario)

@@ -86,24 +86,54 @@ def _parse_event_line(line: str):
     Args:
         line: Une ligne d'événement du bloc scénario (ex: 't1 merge 2 1').
 
+    `sample` n'accepte qu'un argument (`t sample pop`). DIYABC accepte aussi
+    `t sample pop nM nF`, mais `nM`/`nF` (`nindMref`/`nindFref`) n'y sont
+    jamais utilisés hors d'un affichage (`history.cpp:741-745`) : cette forme
+    est refusée volontairement. `refsample`, qui n'en diffère que par ces deux
+    valeurs obligatoires, n'est pas implémenté pour la même raison.
+
+    Args:
+        line: Une ligne d'événement du bloc scénario (ex: 't1 merge 2 1').
+
     Returns:
-        Un SampleEvent, MergeEvent, VarNeEvent ou SplitEvent selon le
-        mot-clé rencontré.
+        Un SampleEvent, MergeEvent, VarNeEvent, VarNeLogEvent, SplitEvent,
+        BottleneckEvent ou MigrationEvent selon le mot-clé rencontré.
 
     Raises:
+        ValueError: Si la ligne a moins de deux tokens, si le nombre
+            d'arguments ne correspond pas à l'action, ou si un numéro de
+            population n'est pas un entier.
         NotImplementedError: Si le mot-clé d'action n'est pas dans
-            sample/merge/varNe/split/mig/smig/bn/ibn.
+            sample/merge/varNe/varNeLog/split/mig/smig/bn/ibn.
     """
     tokens = line.split()
+    if len(tokens) < 2:
+        raise ValueError(f"Ligne d'événement mal formée : {line!r} (moins de 2 tokens)")
     time_expr, action = tokens[0], tokens[1].lower()
     args = tokens[2:]
 
     if action == "sample":
-        # ex: "0 sample 1" -> pop=1
+        # "t sample pop nM nF" refusé volontairement : voir la docstring.
+        if len(args) != 1:
+            raise ValueError(
+                f"SampleEvent mal formé : {line!r}. Il faut un et un seul argument : 'population'."
+            )
+        if not args[0].isdigit():
+            raise ValueError(
+                f"SampleEvent mal formé : {line!r}. La population concernée doit être un entier."
+            )
         return SampleEvent(time_expr=time_expr, pop=int(args[0]))
 
     if action == "merge":
         # ex: "t1 merge 2 1" -> ancestral_pop=2 (survit), derived_pop=1 (disparaît)
+        if len(args) != 2:
+            raise ValueError(
+                f"MergeEvent mal formé : {line!r}. Il faut deux arguments : 'ancestral_pop derived_pop'."
+            )
+        if not args[0].isdigit() or not args[1].isdigit():
+            raise ValueError(
+                f"MergeEvent mal formé : {line!r}. Les populations concernées doivent être des entiers."
+            )
         return MergeEvent(
             time_expr=time_expr,
             ancestral_pop=int(args[0]),
@@ -112,6 +142,14 @@ def _parse_event_line(line: str):
 
     if action == "varne":
         # ex: "t2-d3 varNe 3 Nbn3" -> pop=3, new_size_expr="Nbn3"
+        if len(args) != 2:
+            raise ValueError(
+                f"VarNeEvent mal formé : {line!r}. Il faut deux arguments : 'population new_size_expr'."
+            )
+        if not args[0].isdigit():
+            raise ValueError(
+                f"VarNeEvent mal formé : {line!r}. La population concernée doit être un entier."
+            )
         return VarNeEvent(
             time_expr=time_expr,
             pop=int(args[0]),
@@ -180,7 +218,7 @@ def _parse_event_line(line: str):
 
         if not all(arg.isdigit() for arg in args[: k + 1]):
             raise ValueError(
-                f"SplitEvent mal formé : {line!r} (les populations doivent être des entiers)"
+                f"SplitEvent mal formé : {line!r}. Les populations doivent être des entiers."
             )
         return SplitEvent(
             time_expr=time_expr,
@@ -339,17 +377,81 @@ def _check_varnelog_events(scenario: Scenario) -> None:
                 )
 
 
+_POP_FIELDS_BY_EVENT = {
+    SampleEvent: ["pop"],
+    MergeEvent: ["ancestral_pop", "derived_pop"],
+    SplitEvent: ["derived_pop", "ancestral_pops"],
+    BottleneckEvent: ["pop"],
+    VarNeEvent: ["pop"],
+    VarNeLogEvent: ["pop"],
+    MigrationEvent: ["source", "dest"],
+}
+
+
+def _check_existing_populations(scenario: Scenario, n_pop: int) -> None:
+    """Vérifie que chaque population citée par un événement est dans `[1, n_pop]`.
+
+    Transcrit les gardes `1 <= pop <= nn0` de `ScenarioC::read_events`
+    (`history.cpp`). Les champs lus pour chaque type d'événement sont ceux de
+    `_POP_FIELDS_BY_EVENT`.
+
+    Args:
+        scenario: Le scénario à vérifier.
+        n_pop: Le nombre de populations du scénario (nombre de tailles
+            initiales sur sa deuxième ligne).
+
+    Raises:
+        ValueError: Si un événement cite une population hors de `[1, n_pop]`.
+        TypeError: Si le type d'un événement est absent de
+            `_POP_FIELDS_BY_EVENT` (table à compléter à l'ajout d'un événement).
+    """
+    for event in scenario.events:
+        event_type = type(event)
+        if event_type in _POP_FIELDS_BY_EVENT:
+            for attr in _POP_FIELDS_BY_EVENT[event_type]:
+                pop_value = getattr(event, attr)
+                if isinstance(pop_value, list):
+                    for pop in pop_value:
+                        if not 1 <= pop <= n_pop:
+                            raise ValueError(
+                                f"Le scénario {scenario.index} est mal formé. La population {pop} de l'évènement {event!r} doit être comprise entre 1 et {n_pop}."
+                            )
+                else:
+                    if not 1 <= pop_value <= n_pop:
+                        raise ValueError(
+                            f"Le scénario {scenario.index} est mal formé. La population {pop_value} de l'évènement {event!r} doit être comprise entre 1 et {n_pop}."
+                        )
+        else:
+            raise TypeError(f"{event_type.__name__} absent de _POP_FIELDS_BY_EVENT")
+
+
 def check_scenario_logic(scenario: Scenario) -> None:
+    """Vérifie la cohérence logique d'un scénario (`ScenarioC::checklogic`).
+
+    Dans l'ordre : populations dans `[1, n_pop]`, au moins un `sample`,
+    lignes VARNELOG, puis, en parcourant les événements, chaque population
+    visée existe au moment de l'événement, et une seule population reste à
+    la fin. Les populations ancestrales d'un merge/split ne sont pas tenues
+    d'exister (commenté dans le C++, voir CLAUDE.md).
+
+    Args:
+        scenario: Le scénario à vérifier.
+
+    Raises:
+        ValueError: Si le scénario n'est pas logique.
+        TypeError: Propagée par `_check_existing_populations` si un type
+            d'événement est absent de `_POP_FIELDS_BY_EVENT`.
     """
-    Détermine si un scénario est valide d'un point de vu logique :
-    fin avec une seule population ancestrale, popualtion présente pour un certain type d'évènement...
+    # Vérification que les populations existent
+    n_pop = len(scenario.initial_pop_size_exprs)
+    _check_existing_populations(scenario, n_pop)
 
-    Args: scenario
+    # Vérification que les populations sont échantillonnées
+    if not any(isinstance(e, SampleEvent) for e in scenario.events):
+        raise ValueError(
+            f"Le scénario {scenario.index} est mal formé. Aucune population n'est échantillonnée."
+        )
 
-    Returns : None
-
-    Raises : Lève une ValueError si le scénario n'est pas logique.
-    """
     _check_varnelog_events(scenario)
     existing_pop = set()
     for event in scenario.events:
@@ -380,6 +482,7 @@ def check_scenario_logic(scenario: Scenario) -> None:
 
         if isinstance(event, VarNeLogEvent):
             continue  # VarNeLogEvent est géré par _check_varnelog_events
+
         if isinstance(event, SplitEvent):
             if event.derived_pop not in existing_pop:
                 raise ValueError(
@@ -397,11 +500,11 @@ def check_scenario_logic(scenario: Scenario) -> None:
         if isinstance(event, MigrationEvent):
             if event.source not in existing_pop or event.dest not in existing_pop:
                 raise ValueError(
-                    f"Le scénario {scenario.index} est mal formé. Les populations source et dérivé de l'évènement {event!r} ne sont pas échantillonnées."
+                    f"Le scénario {scenario.index} est mal formé. Les populations source et dérivée de l'évènement {event!r} ne sont pas échantillonnées."
                 )
             if event.source == event.dest:
                 raise ValueError(
-                    f"Le scénario {scenario.index} est mal formé. Populations source et dérivé de l'évènement {event!r} doivent être différentes."
+                    f"Le scénario {scenario.index} est mal formé. Populations source et dérivée de l'évènement {event!r} doivent être différentes."
                 )
 
     nb_ancestral_pop = len(existing_pop)
