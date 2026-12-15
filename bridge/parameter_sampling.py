@@ -141,7 +141,7 @@ def _draw_one_value(prior: Prior, rng: random.Random) -> float:
 
 def _draw_dirichlet_values(
     prior: DirichletPrior, rng: random.Random, max_attempts: int = 1000
-) -> dict[str:float]:
+) -> dict[str, float]:
     """Tire un dictionnaire de valeurs pour un prior de dirichlet donné selon ses bornes.
 
     Args:

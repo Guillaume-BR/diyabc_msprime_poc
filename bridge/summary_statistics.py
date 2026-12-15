@@ -3074,7 +3074,7 @@ def _compute_HET_for_one_sample(
     et des comptes par longueur.
 
     Args:
-        total_count: Nombre total d'allèles distincts pour l'échantillon.
+        total_count: Nombre de copies de gènes distincts pour l'échantillon.
         _lengths_counts: Liste de tuples (longueur, nb_sequence) pour l'échantillon.
 
     Returns:
