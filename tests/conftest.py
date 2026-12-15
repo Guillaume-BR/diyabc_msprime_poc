@@ -10,6 +10,7 @@ observed_data.py).
 import os
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from bridge.header_dataclasses import (
@@ -32,6 +33,10 @@ from bridge.observed_data import (
     parse_mrc_ratio,
     parse_sex_ratio,
 )
+
+
+def _se_mean(x):
+    return x.std(ddof=1) / np.sqrt(len(x))
 
 
 def _check_replace_modification(text: str, old_fragment: str, new_fragment: str) -> str:
@@ -238,6 +243,21 @@ def dna_context_te2(header_text_te2) -> DnaReplayContext:
         list_loci=list_loci,
         dna_observed=dna_observed,
         frequencies_per_locus=base_frequency_by_locus(dna_observed),
+        samples_default=observed_count_sample(OBSERVED_MSS_FILE_TE2),
+        sex_ratio=parse_sex_ratio(OBSERVED_MSS_FILE_TE2),
+    )
+
+
+@pytest.fixture
+def microsat_context_te2(header_text_te2) -> MicrosatReplayContext:
+    list_loci = parse_loci_description(header_text_te2)
+    microsat_observed = observed_microsatellites(OBSERVED_MSS_FILE_TE2, list_loci)
+    return MicrosatReplayContext(
+        header_text=header_text_te2,
+        mss_path=OBSERVED_MSS_FILE_TE2,
+        list_loci=list_loci,
+        microsat_observed=microsat_observed,
+        bounds_per_locus=allele_bounds_per_locus(microsat_observed, list_loci),
         samples_default=observed_count_sample(OBSERVED_MSS_FILE_TE2),
         sex_ratio=parse_sex_ratio(OBSERVED_MSS_FILE_TE2),
     )

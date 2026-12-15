@@ -2,13 +2,17 @@
 point d'entrée -p ./, calcul des statistiques résumées avec filtrage
 ALL/HEADER)."""
 
+import dataclasses
 from pathlib import Path
 
 import msprime
+import numpy as np
 import pytest
 from conftest import (
     GENERAL_BINARY_PATH,
     OBSERVED_SNP_FILE_HUMAN,
+    _check_replace_modification,
+    _se_mean,
 )
 
 from bridge.header_dataclasses import SnpReplayContext
@@ -29,6 +33,7 @@ from bridge.pipeline import (
     simulate_particle_genotypes_from_values,
 )
 from bridge.reftable_loop import _group_prior_columns
+from bridge.scenario_parser import parse_header_scenarios
 
 
 def test_pipeline_scenario1(header_text):
@@ -575,3 +580,60 @@ def test_compute_summary_statistics_mixed_from_values(
     )
 
     assert summary_stats_mixed == {**summary_stats_dna, **summary_stats_microsat}
+
+
+@pytest.mark.parametrize(
+    "event_line, stats",
+    [
+        ("5 ibn 1 100000", ["HET_1_1", "NSS_2_1", "NSS_3_1"]),
+        ("0 smig 1 2 0.05", ["FST_1_1.2", "HST_2_1.2"]),
+    ],
+)
+def test_events_reach_dna_and_microsat_paths(
+    event_line, stats, dna_context_te2, microsat_context_te2
+):
+    """
+    On vérifie que l'ajout d'un évènement mig ou btn dans un header modifie bien certaine stats
+    """
+    all_stats_without = [
+        compute_summary_statistics_mixed(
+            dna_context_te2, microsat_context_te2, scenario_index=2, seed=seed
+        )[0]
+        for seed in range(1, 101)
+    ]
+
+    # modification du header
+
+    without_event = "scenario 2 [0.5] (2)\nN1 N1 \n0 sample 1\n0 sample 2\n"
+    with_event = without_event + f"{event_line}\n"
+    new_header = _check_replace_modification(
+        dna_context_te2.header_text, without_event, with_event
+    )
+
+    # modification du contexte
+    dna_ctx_event = dataclasses.replace(dna_context_te2, header_text=new_header)
+    ms_ctx_event = dataclasses.replace(microsat_context_te2, header_text=new_header)
+
+    new_scenarios = parse_header_scenarios(new_header)
+    old_scenarios = parse_header_scenarios(dna_context_te2.header_text)
+    assert len(new_scenarios[1].events) == len(old_scenarios[1].events) + 1
+    assert new_scenarios[0].events == old_scenarios[0].events
+
+    all_stats_with = [
+        compute_summary_statistics_mixed(
+            dna_ctx_event, ms_ctx_event, scenario_index=2, seed=seed
+        )[0]
+        for seed in range(1, 101)
+    ]
+
+    for stat in stats:
+        s_with = [v[stat] for v in all_stats_with]
+        s_without = [v[stat] for v in all_stats_without]
+        d = np.array(s_with) - np.array(s_without)
+        assert np.any(d != 0), (
+            f"{event_line}: {stat} identique avec et sans l'événement"
+        )
+        z = d.mean() / _se_mean(d)
+        assert z < -4, (
+            f"{event_line} {stat}: {np.mean(s_without):.3f} -> {np.mean(s_with):.3f}, z={z:.1f}"
+        )

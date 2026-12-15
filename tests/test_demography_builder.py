@@ -5,9 +5,10 @@ de paramètres référencés)."""
 import msprime
 import numpy as np
 import pytest
-from conftest import _check_replace_modification
+from conftest import _check_replace_modification, _se_mean
 from msprime.demography import InstantaneousBottleneck, SimpleBottleneck
 from scipy import stats
+from scipy.linalg import expm
 
 from bridge.demography_builder import (
     _most_recent_time_samples_pop,
@@ -24,6 +25,13 @@ from bridge.scenario_parser import (
     check_scenario_logic,
     parse_header_scenarios,
     parse_scenario_block,
+)
+from bridge.summary_statistics import (
+    compute_DM2,
+    compute_FST,
+    compute_HET,
+    compute_NAL,
+    compute_VAR,
 )
 from bridge.varnelog import add_varnelog
 
@@ -1046,7 +1054,7 @@ def test_rescale_demography_with_bottleneck():
 # (type de locus, ploïdie msprime, facteur de rescale appliqué par le pipeline) à sex ratio 0.5 :
 # <A> reste en ploïdie 2 sans rescale (facteur 1, cf. CLAUDE.md), les autres types passent
 # en ploïdie 1 avec rescale_demography(coalescence_coefficient(type, 0.5) / 2).
-_BOTTLENECK_LOCUS_CASES = [
+_LOCUS_CASES = [
     ("A", 2, 1.0),
     ("X", 1, coalescence_coefficient("X", 0.5) / 2),
     ("Y", 1, coalescence_coefficient("Y", 0.5) / 2),
@@ -1087,7 +1095,7 @@ def _fraction_coalesced_at_bottleneck(block, values, ploidy, factor, time, seed)
     return int(at_bottleneck.sum()), n_replicates
 
 
-@pytest.mark.parametrize("locus_type, ploidy, factor", _BOTTLENECK_LOCUS_CASES)
+@pytest.mark.parametrize("locus_type, ploidy, factor", _LOCUS_CASES)
 def test_simple_bottleneck_effect_is_not_rescaled(locus_type, ploidy, factor):
     """La date et la proportion d'un `bn` ne sont jamais rescalées, quel que soit le
     type de locus : P(deux lignées coalescent au bottleneck) = proportion^2,
@@ -1110,7 +1118,7 @@ def test_simple_bottleneck_effect_is_not_rescaled(locus_type, ploidy, factor):
     )
 
 
-@pytest.mark.parametrize("locus_type, ploidy, factor", _BOTTLENECK_LOCUS_CASES)
+@pytest.mark.parametrize("locus_type, ploidy, factor", _LOCUS_CASES)
 def test_instantaneous_bottleneck_effect_scales_with_gene_copies(
     locus_type, ploidy, factor
 ):
@@ -1134,3 +1142,447 @@ def test_instantaneous_bottleneck_effect_scales_with_gene_copies(
     assert result.pvalue > 1e-3, (
         f"<{locus_type}> : {k}/{n} = {k / n:.3f} coalescences à t={time}, attendu {expected:.3f}"
     )
+
+
+def _expected_coalescence_time(coal_rate_1, coal_rate_2, m12, m21):
+    """E[T] depuis S1 (2 lignées dans 1), S2, D (une dans chaque). Système linéaire."""
+    A = np.array(
+        [
+            [coal_rate_1 + 2 * m12, 0, -2 * m12],
+            [0, coal_rate_2 + 2 * m21, -2 * m21],
+            [-m21, -m12, m12 + m21],
+        ]
+    )
+    return np.linalg.solve(A, np.ones(3))
+
+
+def _mean_tmrca(block, values, ploidy, factor, where, n=4000, seed=1):
+    dem = build_demography(parse_scenario_block(block), values)
+    if factor != 1.0:
+        dem = rescale_demography(dem, factor)
+    samples = [msprime.SampleSet(1, population=pop, ploidy=1) for pop in where]
+    T = np.array(
+        [
+            ts.first().tmrca(0, 1)
+            for ts in msprime.sim_ancestry(
+                samples,
+                demography=dem,
+                ploidy=ploidy,
+                sequence_length=1,
+                num_replicates=n,
+                random_seed=seed,
+            )
+        ]
+    )
+    return T.mean(), T.std() / np.sqrt(n)
+
+
+@pytest.mark.parametrize("locus_type, ploidy, factor", _LOCUS_CASES)
+def test_migration_effect(locus_type, ploidy, factor):
+    sym = """scenario 1 [1.0] (2)
+        N1 N2
+        0 sample 1
+        0 sample 2
+        0 smig 1 2 m
+        """
+    asym = """scenario 1 [1.0] (2)
+        N1 N2
+        0 sample 1
+        0 sample 2
+        0 mig 1 2 m
+        """
+    n = 4000
+    for name, block, N1, N2, m12, m21 in [
+        ("SMIG", sym, 1000, 1000, 2.5e-4, 2.5e-4),
+        ("MIG 1->2", asym, 1000, 3000, 2.5e-4, 0.0),
+    ]:
+        vals = {"N1": N1, "N2": N2, "m": m12}
+        coal_rate_1, coal_rate_2 = (
+            1 / (ploidy * factor * N1),
+            1 / (ploidy * factor * N2),
+        )
+        T1, T2, TD = _expected_coalescence_time(coal_rate_1, coal_rate_2, m12, m21)
+        for where, E in [
+            (["pop1", "pop1"], T1),
+            (["pop2", "pop2"], T2),
+            (["pop1", "pop2"], TD),
+        ]:
+            mu, se = _mean_tmrca(block, vals, ploidy, factor, where, n=n)
+            z = (mu - E) / se
+            assert abs(z) < 4, (
+                f"<{locus_type}> {name} {where}: mesuré {mu:.1f}, oracle {E:.1f}, z = {z:+.2f}"
+            )
+
+
+# États de la chaîne de deux lignées : les deux dans pop1, les deux dans pop2,
+# une dans chaque, coalescées (absorbant).
+_S1, _S2, _D, _C = range(4)
+
+
+def _migration_generator(coal_rate_1, coal_rate_2, m12, m21):
+    """Générateur Q de la chaîne à 4 états de deux lignées (S1, S2, D, C).
+
+    Q[i, j] = taux de passage de i à j (à rebours), diagonale = -somme de la
+    ligne. m12 = taux auquel une lignée de pop1 saute vers pop2 (`t mig 1 2 m`).
+
+    Args:
+        coal_rate_1: Taux de coalescence d'une paire dans pop1, 1/(c·N1).
+        coal_rate_2: Idem dans pop2.
+        m12: Taux de migration d'une lignée de pop1 vers pop2.
+        m21: Taux de migration d'une lignée de pop2 vers pop1.
+
+    Returns:
+        La matrice 4x4 du générateur.
+    """
+    Q = np.zeros((4, 4))
+    Q[_S1, _C], Q[_S1, _D] = coal_rate_1, 2 * m12
+    Q[_S2, _C], Q[_S2, _D] = coal_rate_2, 2 * m21
+    Q[_D, _S2], Q[_D, _S1] = m12, m21
+    np.fill_diagonal(Q, -Q.sum(axis=1))
+    return Q
+
+
+def _p_coalesced_by(start, t, epochs):
+    """P(T <= t) pour deux lignées parties de l'état `start`.
+
+    p(t) = p(0) · expm(Q_0·Δ_0) · expm(Q_1·Δ_1) ··· (équation de Kolmogorov,
+    générateur constant par époque). Indépendant de msprime et de bridge/.
+
+    Args:
+        start: État de départ (_S1, _S2 ou _D).
+        t: Date (générations), dans la dernière époque au plus.
+        epochs: Liste de (début, fin, Q), contiguës à partir de 0.
+
+    Returns:
+        La probabilité d'avoir coalescé à la date t.
+    """
+    p = np.zeros(4)
+    p[start] = 1.0
+    for begin, end, Q in epochs:
+        if t <= begin:
+            break
+        p = p @ expm(Q * (min(t, end) - begin))
+    return p[_C]
+
+
+def _simulate_tmrca(block, values, ploidy, factor, where, n=4000, seed=1):
+    """Simule n paires de lignées (une par population de `where`) et renvoie
+    leurs TMRCA (générations), via parse -> build -> rescale -> msprime."""
+    dem = build_demography(parse_scenario_block(block), values)
+    if factor != 1.0:
+        dem = rescale_demography(dem, factor)
+    samples = [msprime.SampleSet(1, population=pop, ploidy=1) for pop in where]
+    return np.array(
+        [
+            ts.first().tmrca(0, 1)
+            for ts in msprime.sim_ancestry(
+                samples,
+                demography=dem,
+                ploidy=ploidy,
+                sequence_length=1,
+                num_replicates=n,
+                random_seed=seed,
+            )
+        ]
+    )
+
+
+@pytest.mark.parametrize("locus_type, ploidy, factor", _LOCUS_CASES)
+@pytest.mark.parametrize("keyword, N1, N2", [("smig", 1000, 1000), ("mig", 1000, 3000)])
+def test_migration_epochs_effect(keyword, N1, N2, locus_type, ploidy, factor):
+    """Une migration qui commence à t1 et s'arrête à t2 agit sur [t1, t2) seulement.
+
+    Oracle : chaîne à 4 états (S1, S2, D, C), générateur constant par époque
+    ([0, t1) sans migration, [t1, t2) avec, [t2, t3) sans), P(T <= t) par
+    exponentielle de matrice ; valable jusqu'au merge t3 (au-delà, tout est
+    dans pop1). Dates de contrôle t1, t2, t3 : la paire inter-population ne peut
+    pas coalescer avant t1 (P = 0, donc `k == 0` exigé, pas de binomtest).
+    Puissance (n = 4000) : "début ignoré" et "arrêt ignoré" sont vus par la
+    paire (pop1, pop2) dans tous les cas (>= 7σ pour l'arrêt) ; en `mig 1 2`
+    la paire (pop2, pop2) est aveugle aux époques (une lignée de pop2 ne part
+    jamais), c'est attendu."""
+    block = f"""scenario 1 [1.0] (3)
+    N1 N2
+    0 sample 1
+    0 sample 2
+    t1 {keyword} 1 2 m
+    t2 {keyword} 1 2 0
+    t3 merge 1 2
+    """
+    t1, t2, t3, m = 200.0, 1200.0, 3000.0, 1e-3
+    values = {"N1": N1, "N2": N2, "m": m, "t1": t1, "t2": t2, "t3": t3}
+    m12, m21 = m, (m if keyword == "smig" else 0.0)
+    coal_rate_1 = 1 / (ploidy * factor * N1)
+    coal_rate_2 = 1 / (ploidy * factor * N2)
+    no_migration = _migration_generator(coal_rate_1, coal_rate_2, 0.0, 0.0)
+    migration = _migration_generator(coal_rate_1, coal_rate_2, m12, m21)
+    epochs = [(0.0, t1, no_migration), (t1, t2, migration), (t2, t3, no_migration)]
+
+    for where, start in [
+        (["pop1", "pop1"], _S1),
+        (["pop2", "pop2"], _S2),
+        (["pop1", "pop2"], _D),
+    ]:
+        tmrca = _simulate_tmrca(block, values, ploidy, factor, where)
+        for t in (t1, t2, t3):
+            k, n = int((tmrca <= t).sum()), len(tmrca)
+            expected = _p_coalesced_by(start, t, epochs)
+            label = f"<{locus_type}> {keyword} {where} t={t:.0f}"
+            if expected < 1e-12:  # expm peut laisser un résidu numérique au lieu de 0
+                assert k == 0, f"{label}: {k}/{n} coalescences, impossible avant t1"
+                continue
+            pvalue = stats.binomtest(k, n, expected).pvalue
+            assert pvalue > 1e-3, (
+                f"{label}: {k}/{n} = {k / n:.3f}, oracle {expected:.3f}, p = {pvalue:.1e}"
+            )
+
+
+@pytest.mark.parametrize(
+    "keyword, N1, N2,sym", [("smig", 1000, 1000, True), ("mig", 1000, 3000, False)]
+)
+def test_migration_effect_on_VAR_DM2(keyword, N1, N2, sym):
+    """
+    oracle E[VAR]=µ.T1 et E[DM2]=µ[2TD-(1-1/n1)T1-(1-1/n2)T2] sous SMM ; VAR est aveugle à m sous smig, d'où DM2
+    """
+    mu = 5e-4
+    n_ind = 5  # 5 diploïdes par pop -> 10 copies
+    n_replicates = 4000
+    root = np.zeros(201)
+    root[100] = 1.0
+    model = msprime.SMM(lo=0, hi=200, root_distribution=root)
+    block = f"""
+        scenario 1 [1.0] (2)
+        N1 N2
+        0 sample 1
+        0 sample 2
+        0 {keyword} 1 2 m
+        """
+
+    m = 2.5e-4
+    dem = build_demography(parse_scenario_block(block), {"N1": N1, "N2": N2, "m": m})
+    reps = msprime.sim_ancestry(
+        samples={"pop1": n_ind, "pop2": n_ind},
+        demography=dem,
+        ploidy=2,
+        sequence_length=1,
+        num_replicates=n_replicates,
+        random_seed=7,
+    )
+    var1, var2, dm2 = [], [], []
+    for i, t in enumerate(reps):
+        t = msprime.sim_mutations(t, rate=mu, model=model, random_seed=i + 1)
+        v = compute_VAR([t], sample_names=["pop1", "pop2"], list_motif_sizes=[1])
+        var1.append(v["pop1"])
+        var2.append(v["pop2"])
+        dm2.append(
+            compute_DM2([t], sample_names=["pop1", "pop2"], list_motif_sizes=[1])["1.2"]
+        )
+    T1, T2, TD = _expected_coalescence_time(
+        1 / (2 * N1), 1 / (2 * N2), m, m if sym else 0
+    )
+    n1 = n2 = 2 * n_ind
+    E = {
+        "VAR1": mu * T1,
+        "VAR2": mu * T2,
+        "DM2": mu * (2 * TD - (1 - 1 / n1) * T1 - (1 - 1 / n2) * T2),
+    }
+    for name, x in [("VAR1", var1), ("VAR2", var2), ("DM2", dm2)]:
+        x = np.array(x)
+        z = (x.mean() - E[name]) / _se_mean(x)
+        assert abs(z) < 4, (
+            f"{keyword} {name}: {x.mean():.3f} vs {E[name]:.3f}, z={z:.2f}"
+        )
+
+
+@pytest.mark.parametrize("keyword", ["smig", "mig"])
+def test_migration_effect_on_FST(keyword):
+    """
+    On teste l'effet que FST est décroissante en m
+    """
+    N1 = 1000
+    N2 = 1000
+    mu = 5e-4
+    n_ind = 5  # 5 diploïdes par pop -> 10 copies
+    batch_size = 50
+    n_replicates = 1000
+    root = np.zeros(201)
+    root[100] = 1.0
+    model = msprime.SMM(lo=0, hi=200, root_distribution=root)
+    block = f"""
+        scenario 1 [1.0] (2)
+        N1 N2
+        0 sample 1
+        0 sample 2
+        0 {keyword} 1 2 m
+        """
+    mean_fst = {}
+    se_fst = {}
+    list_m = [1e-4, 1e-3, 1e-2]
+    for m in list_m:
+        dem = build_demography(
+            parse_scenario_block(block), {"N1": N1, "N2": N2, "m": m}
+        )
+        reps = msprime.sim_ancestry(
+            samples={"pop1": n_ind, "pop2": n_ind},
+            demography=dem,
+            ploidy=2,
+            sequence_length=1,
+            num_replicates=n_replicates,
+            random_seed=7,
+        )
+        trees = [
+            msprime.sim_mutations(t, rate=mu, model=model, random_seed=i + 1)
+            for i, t in enumerate(reps)
+        ]
+        fst = [
+            compute_FST(trees[k : k + batch_size], sample_names=["pop1", "pop2"])["1.2"]
+            for k in range(0, n_replicates, batch_size)
+        ]
+        mean_fst[m] = np.mean(fst)
+        se_fst[m] = np.std(fst, ddof=1) / np.sqrt(len(fst))
+    for m_petit, m_grand in zip(list_m, list_m[1:], strict=False):
+        z = (mean_fst[m_petit] - mean_fst[m_grand]) / np.sqrt(
+            se_fst[m_petit] ** 2 + se_fst[m_grand] ** 2
+        )
+        assert z > 4, (
+            f"{keyword}: m {m_petit:g} -> {m_grand:g}, FST {mean_fst[m_petit]:.3f} -> {mean_fst[m_grand]:.3f}, z={z:.1f}"
+        )
+
+
+# Tests d'effet des bottlenecks
+
+
+def test_bottleneck_effect_on_NAL_HET():
+    """Un `ibn` récent fait chuter NAL plus que HET (catégorie B, sens seulement).
+
+    Témoin sans bottleneck : HET contrôlée contre Ohta et Kimura (1973),
+    1 - 1/sqrt(1 + 2θ). Effet : r_HET - r_NAL > 4 erreurs-types (méthode delta),
+    r = moyenne avec / moyenne sans bottleneck. Seulement `ibn` à θ fort (θ = 40) :
+    à θ faible, ou pour `bn` (fusion multiple), la direction s'inverse.
+    """
+    N1 = 1000
+    mu = 1e-2  # Il nous faut un theta = 2*ploidy*factor*Ne*mu = 4*Ne*mu dans notre cas
+    n_ind = 15  # 15 diploïdes par pop -> 30 copies
+    n_replicates = 1000
+    root = np.zeros(201)
+    root[100] = 1.0
+    model = msprime.SMM(lo=0, hi=200, root_distribution=root)
+    results = {}
+    batch_size = 50
+    for label, event in [("temoin", ""), ("ibn", "20 ibn 1 1000")]:
+        block = f"""
+            scenario 1 [1.0] (1)
+            N1
+            0 sample 1
+            {event}
+            """
+        dem = build_demography(parse_scenario_block(block), {"N1": N1})
+        reps = msprime.sim_ancestry(
+            samples={"pop1": n_ind},
+            demography=dem,
+            ploidy=2,
+            sequence_length=1,
+            num_replicates=n_replicates,
+            random_seed=7,
+        )
+        trees = [
+            msprime.sim_mutations(t, rate=mu, model=model, random_seed=i + 1)
+            for i, t in enumerate(reps)
+        ]
+        nal = [
+            compute_NAL(trees[k : k + batch_size], sample_names=["pop1"])["pop1"]
+            for k in range(0, n_replicates, batch_size)
+        ]
+        het = [
+            compute_HET(trees[k : k + batch_size], sample_names=["pop1"])["pop1"]
+            for k in range(0, n_replicates, batch_size)
+        ]
+        results[label] = (np.array(nal), np.array(het))
+
+    # 1. Contrôle de HET du témoin contre la formule de Ohta et Kimura
+    nal0, het0 = results["temoin"]
+    theta = 4 * N1 * mu
+    expected = 1 - 1 / np.sqrt(1 + 2 * theta)
+    z = (het0.mean() - expected) / _se_mean(het0)
+    assert abs(z) < 4, f"HET témoin {het0.mean():.4f} vs {expected:.4f}, z={z:.2f}"
+
+    # 2. Les deux rapports avec et sans btn
+    nal1, het1 = results["ibn"]
+    r_nal = nal1.mean() / nal0.mean()  # environ 0.5 : NAL divisé par 2
+    r_het = het1.mean() / het0.mean()  # environ 0.73 : HET perd 27%
+    assert r_het > r_nal, f"r_nal={r_nal:.3f}, r_het={r_het:.3f}, z={z:.1f}"
+
+    # 3.Est-ce que r_het - r_nal dépasse le bruit ?
+    # Utilisation de la delta_méthode se(a/b) = (A/B).sqrt((se_a/A)**2 + (se_b/B)**2) avec g(a,b) = a/b, a avec btn, b sans btn. Pas tout à fait
+    # indépendant mais ok ici
+    se_r_nal = r_nal * np.sqrt(
+        (_se_mean(nal1) / nal1.mean()) ** 2 + (_se_mean(nal0) / nal0.mean()) ** 2
+    )
+    se_r_het = r_het * np.sqrt(
+        (_se_mean(het1) / het1.mean()) ** 2 + (_se_mean(het0) / het0.mean()) ** 2
+    )
+    z = (r_het - r_nal) / np.sqrt(se_r_het**2 + se_r_nal**2)
+    assert z > 4
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("keyword,valeur", [("bn", 0.6), ("ibn", 1500)])
+@pytest.mark.parametrize("locus_type, ploidy, factor", _LOCUS_CASES)
+def test_bottleneck_effect_on_VAR(keyword, valeur, locus_type, ploidy, factor):
+    """VAR MicroSat (SMM) contre l'oracle E[T] d'un bottleneck (catégorie A).
+
+    pop1 subit le bottleneck à t : E[VAR] = μ·c·N·(1 - q·e^(-t/(c·N))), avec
+    q = p² (`bn`) ou 1 - e^(-s/(c·N)) (`ibn`), c = ploïdie × facteur.
+    pop2 sert de témoin : E[VAR] = μ·c·N. Le merge tardif ne change rien
+    (même taille, après t). |z| < 4 erreurs-types sur 4000 loci.
+    """
+    t = 200
+    block = f"""
+        scenario 1 [1.0] (2)
+        N N
+        0 sample 1
+        0 sample 2
+        {t} {keyword} 1 {valeur}
+        5000 merge 1 2
+    """
+    N = 1000
+    mu = 1e-2
+    n_replicates = 4000
+    populations = ["pop1", "pop2"]
+    values = {"N": N, "valeur": valeur}
+    root = np.zeros(201)
+    root[100] = 1.0
+    model = msprime.SMM(lo=0, hi=200, root_distribution=root)
+    dem = build_demography(parse_scenario_block(block), values)
+    if factor != 1.0:
+        dem = rescale_demography(dem, factor)
+    samples = [msprime.SampleSet(10, population=pop, ploidy=1) for pop in populations]
+    results = msprime.sim_ancestry(
+        samples,
+        demography=dem,
+        ploidy=ploidy,
+        sequence_length=1,
+        num_replicates=n_replicates,
+        random_seed=3,
+    )
+
+    trees = [
+        msprime.sim_mutations(t, rate=mu, model=model, random_seed=i + 1)
+        for i, t in enumerate(results)
+    ]
+
+    var = [
+        compute_VAR([ts], sample_names=["pop1", "pop2"], list_motif_sizes=[1])
+        for ts in trees
+    ]
+    var1 = np.array([v["pop1"] for v in var])
+    var2 = np.array([v["pop2"] for v in var])
+    c = ploidy * factor
+    q = valeur**2 if keyword == "bn" else 1 - np.exp(-valeur / (c * N))
+    expected = {"pop1": mu * c * N * (1 - q * np.exp(-t / (c * N))), "pop2": mu * c * N}
+
+    for pop, x in [("pop1", var1), ("pop2", var2)]:
+        z = (x.mean() - expected[pop]) / _se_mean(x)
+        assert abs(z) < 4, (
+            f"{keyword} <{locus_type}> {pop}: {x.mean():.3f} vs {expected[pop]:.3f}, z={z:.2f}"
+        )

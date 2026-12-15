@@ -140,6 +140,66 @@ def test_draw_dirichlet_values_complement():
     assert dirichlet_prior.min <= complement <= dirichlet_prior.max
 
 
+def _draw_dirichlet_weights(names, lo, hi, n=20_000, seed=1):
+    dirichlet_prior = DirichletPrior(
+        names=names,
+        category="A",
+        law="DI",
+        min=lo,
+        max=hi,
+        mean=0.0,
+        sdshape=0.0,
+    )
+
+    rng = random.Random(seed)
+    results = [_draw_dirichlet_values(dirichlet_prior, rng) for _ in range(n)]
+    weights = np.array([[r[name] for name in dirichlet_prior.names] for r in results])
+    weights = np.column_stack([weights, 1 - weights.sum(axis=1)])
+    return weights
+
+
+@pytest.mark.parametrize("names", [["ra"], ["ra", "rb"], ["ra", "rb", "rc"]])
+def test_dirichlet_values_margin(names):
+    "Gamma(1) normalisées -> marginales Beta(1, K-1)"
+    weights = _draw_dirichlet_weights(names, lo=0, hi=1, n=20_000, seed=1)
+    K = weights.shape[1]
+    for i in range(K):
+        pvalue = scipy_stats.kstest(
+            weights[:, i], scipy_stats.beta(1, K - 1).cdf
+        ).pvalue
+        assert pvalue > 1e-3, f"part {i}/{K}: p = {pvalue:.2e}"
+
+
+@pytest.mark.parametrize("names", [["ra"], ["ra", "rb"], ["ra", "rb", "rc"]])
+def test_dirichlet_values_margin_truncated(names):
+    "Comparaison à une même loi de dirichlet numpy"
+    lo = 0.05
+    hi = 0.6
+    seed = 1
+    weights = _draw_dirichlet_weights(names, lo=lo, hi=hi, n=20_000, seed=seed)
+    K = weights.shape[1]
+    for i in range(K):
+        ref = np.random.default_rng(seed).dirichlet(np.ones(K), size=100_000)
+        ref = ref[
+            np.all((ref >= lo) & (ref <= hi), axis=1)
+        ]  # même rejet, applique à la référence
+        assert scipy_stats.ks_2samp(weights[:, i], ref[:, i]).pvalue > 1e-3
+
+
+@pytest.mark.parametrize("names", [["ra", "rb"], ["ra", "rb", "rc"]])
+def test_dirichlet_values_neutrality(names):
+    "neutralité : w2/(1-w1) -> beta(1,K-2)"
+    weights = _draw_dirichlet_weights(names, lo=0, hi=1, n=20_000, seed=1)
+    K = weights.shape[1]
+    u = weights[:, 1] / (1 - weights[:, 0])
+    assert scipy_stats.kstest(u, scipy_stats.beta(1, K - 2).cdf).pvalue > 1e-3
+    assert scipy_stats.spearmanr(weights[:, 0], u).pvalue > 1e-3
+
+    small = weights[:, 0] < np.median(weights[:, 0])
+    assert scipy_stats.ks_2samp(u[small], u[~small]).pvalue > 1e-3
+
+
+# Tests sur draw_parameter_values
 def test_draw_parameter_values(header_text):
     """Vérifie que draw_parameter_values tire bien une valeur pour chaque
     prior, et que le tirage retourné respecte toutes les contraintes d'ordre
