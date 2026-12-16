@@ -69,6 +69,9 @@ Pipeline: `scenario_parser` → `prior_parser` / `stats_group_parser` / `loci_pa
   ancestral population of a `merge` is inactive until the merge and msprime raises `Attempt to move a lineage into an inactive
   population`. A scenario with no final merge blocks msprime (`Infinite waiting time`). The rate lives in
   `add_migration_rate_change` events, not in `demography.migration_matrix`: read `demography.debug().epochs`. Prior category `M`.
+  `check_migration_dates_order` (8 entry points): two successive lines of one **oriented** pair (`SMIG a b` = both) must have a
+  guaranteed order (same expression, disjoint prior bounds, or a **direct** `DRAW UNTIL` condition; chains not followed), else
+  `ValueError`: an inverted stop is a no-op and the migration runs until the merge. Inverted literals are refused too (decision 16/12).
 - **Bottlenecks `bn`/`ibn`** (no DIYABC counterpart): `t bn pop proportion` (`add_simple_bottleneck`, p ∈ [0,1]) and `t ibn pop strength`
   (`add_instantaneous_bottleneck`, generations ≥ 0). **`t <= 0` is refused**: msprime silently ignores a bottleneck at `t = 0`. Neither
   value is ever rescaled (`rescale_demography` only multiplies sizes, never a time; pinned by a test). Prior category `B` (never rounded,

@@ -27,9 +27,9 @@ structurally and statistically equivalent to the real DIYABC's output.
 | Mixed MicroSat + DNA in one header | complete | `toy_example2_ms_dna_TN` (73 columns, 2 replays × 2 scenarios) |
 | Serial MicroSat + DNA, 4 samples (`AML`, `SML`) | complete, 224 columns (24 `SML`) | `toy_example2_ms_dna_50loci_TN_seriel`: 3 independent DIYABC reftables, several `seed_offset`s, 12 cells: 4 `SML` flags out of 288 columns, none repeated; MicroSat G1 (10 loci) shows a same-sign deficit in all four cells of two reftables, both scenarios (median −0.75 to −1.91 % over its 76 statistics, 54-63/76 negative, 9 of the 12 KS flags), DNA groups −0.70 to +0.47 %: probably the loci-count residual, **not demonstrated, open** (02/11, 04/11) |
 | Non-serial 4 populations with real admixture, MicroSat + DNA (`AML`, `SML`) | complete, 224 columns | `toy_example2_ms_dna_50loci_K2P_4pop`: ONE DIYABC reftable, 2 scenarios, 0 KS flag out of 233 statistics each, `SML` smallest p 0.07, sign test significant in scenario 2 at −0.27 % on the first replay; a second replay (04/11; whether it was a new DIYABC reftable was not recorded) gives 96/222, p = 0.051, median +0.122 %, KS clean: the −0.27 % was noise (03-04/11) |
-| Admixture with k ≥ 2 ancestral populations (`split`, no DIYABC counterpart for k > 2) | implemented (06/11), rates are absolute probabilities, last ancestor = complement | k = 2: paired replay against the real reftables, **every value matches**; k = 3: no DIYABC reference exists, checked by a χ² of the lineages' destinations against the declared rates (`test_buiild_demography_with_three_ancestral_populations`, positive and permuted-rates twin). Dirichlet prior for the rates: implemented (12/11), see Open work |
-| Continuous migration `MIG` / `SMIG` | implemented (11/2026), rate literal or prior parameter (category `M`), never rescaled | **no DIYABC reference** (no migration in the C++); structural tests only: epoch matrices (direction, symmetric), name extraction, non-rescaling (mutation-checked), end-to-end SNP (reftable columns; the rate changes the statistics, same-rate control identical). Not tested for MicroSat / DNA / mixed |
-| Bottlenecks `bn` (simple) / `ibn` (instantaneous) | implemented (11/2026), value literal or prior parameter (category `B`), never rescaled, `t = 0` refused (msprime ignores it) | **no DIYABC reference**; structural tests only: events in `demography.events`, name extraction, non-rescaling, value guards, `t = 0` guard, prior-category guard, end-to-end SNP (reftable columns; statistics change). Effect on the mean of one statistic, mutation-checked (`HWm_1` for `bn`, `FST2m_1.4` for `MIG`). Effect per locus type pinned by simulation (24/11, `test_*_bottleneck_effect*`: `bn` P = `proportion`², `ibn` P = 1 − exp(−s/(ploidy·N′)), mutation-checked). Not tested for MicroSat / DNA / mixed |
+| Admixture with k ≥ 2 ancestral populations (`split`, no DIYABC counterpart for k > 2) | implemented (06/11), rates are absolute probabilities, last ancestor = complement | k = 2: paired replay against the real reftables, **every value matches**; k = 3: no DIYABC reference exists, checked by a χ² of the lineages' destinations against the declared rates (`test_buiild_demography_with_three_ancestral_populations`, positive and permuted-rates twin). Dirichlet prior for the rates: implemented (12/11); **its law is tested (14/12)** against closed-form oracles (marginals, neutrality, truncation), mutation-checked, see Open work. No test on summary statistics yet |
+| Continuous migration `MIG` / `SMIG` | implemented (11/2026), rate literal or prior parameter (category `M`), never rescaled | **no DIYABC reference** (no migration in the C++); structural tests: epoch matrices (direction, symmetric), name extraction, non-rescaling (mutation-checked), end-to-end SNP (reftable columns; the rate changes the statistics, same-rate control identical). **Genealogy tested against a closed-form oracle (14/12)** for a constant rate from t = 0: mean pairwise TMRCA (intra pop1, intra pop2, inter) for `smig` and `mig`, the 4 locus types; and for a migration window [t1, t2) before a `merge` (P(T ≤ t) by matrix exponential, at t1, t2, t3); both mutation-checked. **MicroSat `VAR`/`DM2` tested against an SMM oracle (15/12)**, mutation-checked. `FST` decreasing with m (category B, 15/12). Routing through the pipeline (MicroSat + DNA, mixed te2) tested (15/12). Not tested: an oracle through the pipeline |
+| Bottlenecks `bn` (simple) / `ibn` (instantaneous) | implemented (11/2026), value literal or prior parameter (category `B`), never rescaled, `t = 0` refused (msprime ignores it) | **no DIYABC reference**; structural tests only: events in `demography.events`, name extraction, non-rescaling, value guards, `t = 0` guard, prior-category guard, end-to-end SNP (reftable columns; statistics change). Effect on the mean of one statistic, mutation-checked (`HWm_1` for `bn`, `FST2m_1.4` for `MIG`). Effect per locus type pinned by simulation (24/11, `test_*_bottleneck_effect*`: `bn` P = `proportion`², `ibn` P = 1 − exp(−s/(ploidy·N′)), mutation-checked). **MicroSat (15/12)**: `VAR` against E[T] = cN(1 − q·e^(−t/cN)) (category A, 4 locus types, pop2 control) and `NAL` drops more than `HET` for `ibn` at θ = 40 (category B, with an Ohta-Kimura `HET` control), both mutation-checked; routing through the MicroSat and DNA paths of the pipeline (mixed te2) tested (15/12). Not tested: level 3 |
 
 **Validation status (06/10): every dataset in the "Validated against" column above is
 validated with the final code**
@@ -1048,15 +1048,114 @@ the worktree exists for that.
 - **Bottlenecks `bn`/`ibn` (20-23/11) — implemented, structural + effect tests, no DIYABC reference.** Syntax `t bn pop proportion`,
   `t ibn pop strength`; prior category `B`; `t = 0` refused. Effect tests (SNP, human) assert the mean of one statistic against the
   no-event run (`HWm_1` for `bn`, `FST2m_1.4` for `MIG`), mutation-checked; the former effect assertion of the migration test could
-  never fail (`np.array_equal` on `dict_values`). Still open: effect test for MicroSat / DNA / mixed. (The time scale of `strength`
-  for `ploidy = 1` loci is closed, 24/11: see §2.)
+  never fail (`np.array_equal` on `dict_values`). (The time scale of `strength` for `ploidy = 1` loci is closed, 24/11: see §2.)
+  **MicroSat `VAR` tested against a closed-form oracle (15/12, `test_bottleneck_effect_on_VAR`, category A).** Pair of lineages,
+  constant size, bottleneck at t: P(T > u) = e^(−u/cN) before t, coalescence at t with probability q (`bn`: q = p²; `ibn`:
+  q = 1 − e^(−s/(cN))), then memoryless, so E[T] = ∫P(T > u)du = **c·N·(1 − q·e^(−t/(c·N)))**; under SMM E[`VAR`] = μ·E[T].
+  Scenario `N N`, samples 1 and 2, `200 {bn 0.6 | ibn 1500} on pop1`, `5000 merge 1 2` (needed, else `Infinite waiting time`;
+  harmless: equal sizes and after t); pop2 is the control, E[`VAR`] = μ·c·N. 4 locus types (`_LOCUS_CASES`), 10 copies per
+  population, SMM root fixed at 100, 4000 loci, |z| < 4. Oracle checked beforehand (μ = 5e-4): 16 values, all |z| ≤ 2.4; t = 200
+  rather than 800 so that `<Y>`/`<M>` (cN = 500) still drop by ≥ 24 % (7 % at t = 800, z ≈ 3 only). Mutation check (copy of
+  `bridge/`): bottlenecks ignored → 8/8 fail (z 12–32); applied to pop2 → 8/8 (z 11–30); `ibn` strength / 4 → 4/4 `ibn` (z ≈ 17);
+  `bn` with q = p instead of p² → 4/4 `bn` (z −13 to −18; predicted 9.1 for `<A>`, measured 9.13).
+  **`HET` oracle (Ohta & Kimura 1973) and `NAL` vs `HET` direction (15/12, `test_bottleneck_effect_on_NAL_HET`).** Under SMM at
+  equilibrium, F = P(two copies identical) = 1/√(1 + 2θ), θ = 2μcN (= 4Nμ for `<A>`) (characteristic function of a ±1 step is
+  cos ω, T exponential, Fourier inversion); `HET` = n/(n−1)(1 − Σp²) is unbiased for 1 − F, so E[`HET`] = 1 − 1/√(1 + 2θ). Checked:
+  0.549 / 0.758 / 0.891 for 0.553 / 0.757 / 0.889 at θ = 2 / 8 / 40. **"`NAL` drops more than `HET`" (Nei, Maruyama & Chakraborty
+  1975; Cornuet & Luikart 1996) is NOT general**: ratio with / without bottleneck, r_HET − r_NAL = +0.18 to +0.22 for `ibn` at
+  θ = 40, ≈ 0 for `ibn` at θ = 2, −0.14 to −0.38 for `bn` at θ = 2–8 (`bn` merges a fraction of lineages into ONE ancestor and
+  inflates one allele, which crushes `HET`). Test: one population, N = 1000, 15 diploids, μ = 1e-2 (θ = 40), control and
+  `20 ibn 1 1000`, 1000 loci in 20 batches of 50; (1) control `HET` vs Ohta-Kimura, |z| < 4 (0.8906 vs 0.8889, z = 1.6);
+  (2) r_HET − r_NAL > 4 standard errors (delta method for a ratio of independent means), measured r_NAL = 0.505, r_HET = 0.730,
+  z = 32. Mutation check: `ibn` ignored → fails (z = 0); `ibn` coded as a `bn` with the same per-pair q → fails (r_HET 0.737
+  unchanged, r_NAL 0.713, z = 3.2: the test tells the two bottleneck types apart, no pairwise oracle can); strength / 4 → passes
+  (direction test); `HET` without the n/(n−1) correction → control fails (z = −26).
+  **Trap met a third time**: `z = d / sd / np.sqrt(n)` parses as `(d / sd) / √n`, a z √n·√n = n times too small (here 20): the
+  control passed the n/(n−1) mutation at z = −1.3. Always divide by `_se_mean(x)` (module helper of the test file); a trailing
+  comma (`z = (..., )`) made z a tuple once.
+  `MGW`, `HP0` (`ML1p`), `NHA`/`NSS` direction tests dropped (15/12): they would test the statistic code (validated by the
+  replays), not the bottleneck, and their direction can flip like `NAL`/`HET`.
+  **Routing through the pipeline tested (15/12, `test_events_reach_dna_and_microsat_paths`, `tests/test_pipeline.py`).** Every
+  effect test above calls `build_demography` + msprime directly; each family has its own simulation path, so an event lost on one
+  of them would escape all the oracles. te2 (`toy_example2_ms_dna_K2P`, mixed MicroSat + 2 DNA groups), scenario 2 (two
+  populations, `t1 merge 1 2`), one line inserted after `0 sample 2`: `5 ibn 1 100000` (q ≈ 1 for pop1) or `0 smig 1 2 0.05`;
+  literal values, so no new prior, same trailer, and the same seed draws the same parameters: comparison **paired by seed**,
+  100 particles through `compute_summary_statistics_mixed` (one call crosses the MicroSat and the DNA paths), one-sided paired
+  z = mean(d)/se(d) < −4, plus a guard `np.any(d != 0)` (the exact symptom of a lost event). Statistics: `ibn` → `HET_1_1`
+  (MicroSat), `NSS_2_1`, `NSS_3_1` (DNA); `smig` → `FST_1_1.2` (MicroSat), `HST_2_1.2` (DNA). Scouting (30 particles): `HET_1_1`
+  0.722 → 0.008 (z = −20), `NSS_2_1` 4.14 → 0.00, `NSS_3_1` 8.39 → 0.05, `FST_1_1.2` 0.156 → 0.004, `HST_2_1.2` 0.226 → −0.003.
+  Mutation check (copy of `bridge/`): bottlenecks and migrations stripped from the demography of the DNA path only → 2/2 fail on
+  `NSS_2_1` / `HST_2_1.2`; MicroSat path only → 2/2 fail on `HET_1_1` / `FST_1_1.2` (the failing statistic names the path);
+  `ibn` ignored in `build_demography` → the `ibn` case fails. New fixture `microsat_context_te2`; `_se_mean` moved to `conftest.py`.
+  **Two traps met writing it**: (1) `scenario_index` is **1-based**, index 1 silently simulated the unmodified scenario 1;
+  (2) a fragment that occurs once is not necessarily at the right place: `"N1 N1\n0 sample 1\n0 sample 2\nt1 merge 1 2"` matched
+  the end of `N1 N1 N1 N1 N1` in scenario 1, since scenario 2's line is `N1 N1 ` (trailing space), so the event went to the
+  scenario that is not simulated. Parade: anchor the fragment on `scenario 2 [0.5] (2)` and check with `parse_header_scenarios`
+  that scenario 2 gained one event and scenario 1 is unchanged.
+  Still open: level 3 (`ibn` vs a short DIYABC two-`varNe` bottleneck).
   Narrative: `notes/exploration.md`, 2026-11-20.
 
 - **Migration `MIG`/`SMIG` (16-19/11) — implemented, structural tests only.**
   Rescaled/unrescaled ratio of migration counts (factor 0.75, 1000 replicates): symmetric ≈ 0.75; asymmetric without a final merge
   non-monotone, 0.94 / 0.85 / 0.80 / 0.84 / 0.96 for m = 0.1 … 1e-5 (saturation at large m, floor of one migration at small m:
-  an interpretation, not demonstrated). Still open: stop date before start date (a `DRAW UNTIL` condition on the user's side?),
-  effect test for MicroSat / DNA / mixed. Narrative: `notes/exploration.md`, 2026-11-16 → 19.
+  an interpretation, not demonstrated).
+  **Genealogy at a constant rate tested (14/12, `test_migration_effect`, `tests/test_demography_builder.py`).** Oracle independent of
+  msprime and of our code: two lineages, three states S₁ (both in pop1), S₂ (both in pop2), D (one in each); λᵢ = 1/(c·Nᵢ),
+  c = ploidy × rescale factor; m₁₂ = rate at which a lineage of pop1 jumps to pop2 backward (`t mig 1 2 m`). Mean times to
+  coalescence solve (λ₁ + 2m₁₂)T₁ − 2m₁₂T_D = 1, (λ₂ + 2m₂₁)T₂ − 2m₂₁T_D = 1, −m₂₁T₁ − m₁₂T₂ + (m₁₂ + m₂₁)T_D = 1
+  (`_expected_coalescence_time`). Closed forms: `smig` with equal sizes, T_intra = 2/λ (independent of m), T_inter = 2/λ + 1/(2m);
+  `mig 1 2` alone, T₂ = 1/λ₂ (a pop2 lineage never leaves), T_D = 1/m + 1/λ₂. Since sizes are rescaled and m is not,
+  T_inter − T_intra = 1/(2m) whatever the locus type. Cases: `0 smig 1 2 m` with N1 = N2 = 1000 and `0 mig 1 2 m` with N1 = 1000,
+  N2 = 3000 (unequal, so a source/dest swap cannot cancel out), m = 2.5e-4 (c·N·m of order 1); pairs (pop1, pop1), (pop2, pop2),
+  (pop1, pop2), sampled as nodes (`SampleSet(1, population, ploidy=1)`, the locus ploidy passed to `sim_ancestry`); `_LOCUS_CASES`
+  (`<A>`, `<X>`, `<Y>`, `<M>`); 4000 replicates; |z| < 4 standard errors. Migration applies from t = 0 (unlike `bn`) and needs no
+  final `merge` while m > 0. ~8 s.
+  Mutation check (on a copy of `bridge/`): source/dest swapped, `smig` built as a one-way `mig`, `smig` at m/2 → 4/4 cases fail;
+  m multiplied by the rescale factor → `<X>`/`<Y>`/`<M>` fail (`<A>` has factor 1). Trap met: with only pop1-rooted pairs, the
+  one-way mutation passed on `<A>`, because one-way and symmetric give the same T₁ and T_D when λ = 2m (here exactly, 1/2000 =
+  2 × 2.5e-4); the (pop2, pop2) pair separates them for any parameters (T₂ = 1/λ vs 2/λ).
+  **Start/stop epochs tested (14/12, `test_migration_epochs_effect`).** Scenario `t1 {smig|mig} 1 2 m`, `t2 {smig|mig} 1 2 0`,
+  `t3 merge 1 2` (the `merge` is required: without it two lineages left apart after t2 never meet and msprime blocks); t1 = 200,
+  t2 = 1200, t3 = 3000, m = 1e-3, same sizes as above. Oracle: the same chain plus an absorbing state C (coalesced), generator Q
+  constant per epoch (`_migration_generator`), p(t) = p(0)·expm(Q₀·t1)·expm(Q_m·(t − t1))·… (Kolmogorov), P(T ≤ t) = p(t)[C]
+  (`_p_coalesced_by`), valid up to t3 (after it everything is in pop1). Check dates t1, t2, t3; three pairs; `binomtest` p > 1e-3,
+  4000 replicates. The inter pair cannot coalesce before t1: oracle 0, so the test demands `k == 0` (threshold `< 1e-12`, `expm`
+  may leave a numerical residue). ~8 s for 8 cases.
+  Power (oracle vs mutated oracle, n = 4000): the inter pair sees both "start ignored" (any coalescence before t1) and "stop
+  ignored" (≥ 7.6σ) in every case; under `mig 1 2` the (pop2, pop2) pair is blind to the epochs (~1σ: a pop2 lineage never
+  leaves), as expected.
+  Mutation check (on a copy of `bridge/`, in `build_demography`): migration active from t = 0, rate-0 event not applied, start and
+  stop dates swapped → 8/8 cases fail each. `test_migration_effect` (constant rate from 0) could see none of the three.
+  **Effect on MicroSat statistics tested against an oracle (15/12, `test_migration_effect_on_VAR_DM2`).** Constant rate from
+  t = 0 (`smig` N 1000/1000, `mig` N 1000/3000, m = 2.5e-4), 5 diploids per population (n₁ = n₂ = 10 gene copies), `<A>`, one
+  locus per replicate, `msprime.SMM(lo=0, hi=200)` with the root fixed at 100 (no clamp), μ = 5e-4, 4000 replicates, |z| < 4
+  standard errors. Under SMM E[(x_a − x_b)²] = 2μ·E[T_ab], hence E[`VAR`] = μ·T₁ (unbiased variance) and
+  E[`DM2`] = μ[2T_D − (1 − 1/n₁)T₁ − (1 − 1/n₂)T₂] (raw squared difference of means, Goldstein 1995), with T₁, T₂, T_D from the
+  same linear system as the genealogy test. Measured: smig `VAR` 1.943 / 2.024 for 2.000, `DM2` 2.279 for 2.400; mig `VAR`
+  3.113 / 3.011 for 3.000, `DM2` 4.405 for 4.600; all |z| ≤ 1.7. Mutation check (copy of `bridge/`, `build_demography`):
+  rate / 2 → only `DM2` sees it (z = 11.1 smig, 14.0 mig; `VAR` |z| ≤ 1.6, T₁ = 2/λ does not depend on m under smig with
+  equal sizes, a structural property; under `mig` 1→2, T₁ = (3 + 2m/λ₂)/(λ₁ + 2m) equals 1/λ₂ whatever m **only because
+  N2 = 3·N1** (λ₁ = 3λ₂), a coincidence of the chosen sizes, like λ = 2m in the genealogy test; with N2 = 2000 or 5000 T₁ moves
+  by 7–8 % for m/2, still z ≈ 3 at 4000 replicates, so `DM2` remains the detector of m; reproduced by the user); `smig` coded as one-way → `VAR2` z = −44.9, `DM2` 7.9; `mig` source/dest swapped → `VAR1` z = −97.9, `DM2`
+  −32.9. **Trap met (twice: here and in `test_migration_effect`)**: dividing by `x.std()` instead of `x.std()/√n` left the
+  threshold at ~4 standard deviations of one replicate (sd/mean ≈ 1.5 for `VAR`, ≈ 2 for `DM2`); all three mutations then
+  passed (max |z| 1.55).
+  **Direction of `FST` tested (15/12, `test_migration_effect_on_FST`, category B: no oracle, DIYABC's estimator is not the
+  theoretical FST).** `smig` and `mig`, N1 = N2 = 1000, m ∈ {1e-4, 1e-3, 1e-2} in one test, 1000 loci per m (same SMM set-up as
+  above) cut into 20 batches of 50: `compute_FST` is a **ratio of sums over loci**, so one locus is not the statistic (noisy,
+  0/0 on monomorphic loci) and batches give independent replicates of the real statistic. One-sided criterion on neighbouring
+  m: z = (mean_small − mean_large)/√(se² + se²) > 4. Measured: smig 0.287 → 0.088 → 0.011 (z = 30.0, 13.2), mig 0.309 → 0.133 →
+  0.026 (z = 25.6, 17.2). Mutation check: rate ignored (fixed at 1e-3) → 2/2 fail (z = 0); rate / 2 and `smig` coded as one-way
+  → pass (z ≥ 16): an order cannot see a factor 2 nor the direction, those stay covered by the category-A tests above.
+  **End-to-end test through the pipeline dropped for now (15/12)**: on te1_modified it needs the per-locus μ/P (tier 2, not
+  returned by `compute_summary_statistics_microsat`, only the group means are), SNI neutralised, far merges and a regenerated
+  trailer; judged too heavy for what it adds. If resumed: zero the tier-2 shapes (`GAMMU`/`GAMP` shape 0) and test the ratio
+  observed / per-particle oracle.
+  Routing of `smig` through the DNA and MicroSat paths of the pipeline: tested (15/12), see the bottleneck entry.
+  Stop date before start date: **closed 16/12**, refused up front by `check_migration_dates_order` (tests in
+  `test_reftable_loop.py`). Still open: the end-to-end oracle test above (dropped). Nei-distance order for k = 3 dropped (15/12): already covered by an exact oracle (χ² of lineage destinations at
+  the split, permuted order rejected, `test_demography_builder_with_split`), the Dirichlet tests and the routing test; it would
+  mostly test `compute_NEI` (validated by the replays). Narrative: `notes/exploration.md`, 2026-11-16 → 19.
 
 - **`split` with k ancestral populations (06/11, Dirichlet 12/11) — implemented end to end, k = 3 run through `reftable_loop` on human.**
   Syntax `t split D A1 … Ak r1 … r(k-1)` (`len(args) = 2k`, k ≥ 2; the 4-token form is k = 2). `SplitEvent.ancestral_pops: list[int]`,
@@ -1067,7 +1166,21 @@ the worktree exists for that.
   `max_attempts = 1000` (`ValueError` if exceeded). `check_header_with_dirichlet_prior(priors, scenarios)` (called by the 4 `run_*` and
   4 `replay_*` entry points) requires every `split` that names a Dirichlet rate to name exactly that prior's names. Identity check at
   equal seed on a header without `DI`: nothing changed. Narrative: `notes/exploration.md`, 2026-11-06 and 2026-11-12.
-  Still open: acceptance-probability check at parse time, non-symmetric α, global `min > max` test coherence.
+  **Law of the draw tested (14/12, `tests/test_parameter_sampling.py`, 20 000 draws, threshold p > 1e-3, K = 2, 3, 4):**
+  - `test_dirichlet_values_margin` (`min = 0`, `max = 1`): every share, **complement included**, KS against Beta(1, K−1).
+  - `test_dirichlet_values_neutrality` (K = 3, 4, untruncated): u = w₂/(1 − w₁) KS against Beta(1, K−2), and independent of w₁
+    (Spearman, plus a two-sample KS of u below/above the median of w₁). This is the joint law, which the marginals alone don't fix.
+  - `test_dirichlet_values_margin_troncated` (`min = 0.05`, `max = 0.6`, so the `max` bound is active): every share, complement included,
+    two-sample KS against `numpy.random.default_rng().dirichlet` filtered by the same bounds (an independent sampler; only the
+    one-line filter is shared). Rejection keeps the law uniform on the truncated polytope; neutrality no longer holds there.
+  - Mutation check (on a copy of the module): `k = len(names)` (no complement), `rng.random()` instead of `gammavariate(1, 1)`,
+    `gammavariate(2, 1)` are caught by `_margin`; rejection without the complement (`proportions[:-1]`) and clipping instead of
+    rejection are caught by `_margin_troncated` for K = 2, 3 and 4. No realistic mutation breaks neutrality while keeping the
+    marginals: `_neutrality` characterises the law rather than guarding against a known bug.
+  Still open: acceptance-probability check at parse time (closed form when `max` is inactive, i.e. `max ≥ 1 − (K−1)·min`:
+  P(accept) = (1 − K·min)^(K−1), 0.7225 for K = 3, `min = 0.05`; no closed form when `max` is active, measured 0.45 for
+  `max = 0.6`), non-symmetric α, global `min > max` test coherence. Effect of k = 3 on the summary statistics: not tested (plan:
+  replay against two chained DIYABC `split`, w = (r1, (1 − r1)·r2, (1 − r1)(1 − r2))).
 
 - **DIYABC's sex-ratio mode (22/10) — we follow the real ratio; `toy_example5` is validated in that mode.**
   DIYABC forces `this->sexratio = 0.5` when it loads an existing `.snp.bin` (`data.cpp:1636-1642`) and keeps the
