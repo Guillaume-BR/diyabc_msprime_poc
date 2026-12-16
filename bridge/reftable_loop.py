@@ -39,11 +39,13 @@ from bridge.configuration import (
     _locus_seed,
     _normalize_mu,
 )
-from bridge.demography_builder import get_parameter_names_used_by_scenario
+from bridge.demography_builder import _EXPR_RE, get_parameter_names_used_by_scenario
 from bridge.header_dataclasses import (
     DirichletPrior,
     DnaReplayContext,
     MicrosatReplayContext,
+    MigrationEvent,
+    OrderConstraint,
     Prior,
     Scenario,
     SnpReplayContext,
@@ -231,6 +233,144 @@ def check_header_with_dirichlet_prior(
                 else:
                     raise ValueError(f"""Des taux identiques d'admixture dans le prior et dans le scénario sont nécessaires. 
                                      Dans le prior : {rates_in_dirichlet!r} et dans le scénario : {event.admixture_rates!r}""")
+
+
+def _term_bounds(
+    term: str, prior_by_name: dict[str, Prior | DirichletPrior]
+) -> tuple[float, float]:
+    """Encadre les valeurs possibles d'un terme simple d'expression de temps.
+
+    Le nom est cherché avant le littéral : `float("nan")` et `float("inf")`
+    réussissent, un prior ainsi nommé serait pris pour un nombre.
+
+    Args:
+        term: Un nom de paramètre ("t2") ou un nombre littéral ("1200").
+        prior_by_name: Les priors indexés par nom (`parameter_names_of`).
+
+    Returns:
+        (min, max) du prior pour un nom, (valeur, valeur) pour un littéral.
+
+    Raises:
+        ValueError: Si le terme n'est ni un nom de prior ni un nombre.
+    """
+    if term in prior_by_name:
+        return prior_by_name[term].min, prior_by_name[term].max
+    try:
+        value = float(term)
+    except ValueError:
+        raise ValueError(
+            f"Expression '{term}' non évaluable : ni nombre littéral, "
+            f"ni nom de prior connu parmi {list(prior_by_name.keys())}"
+        ) from None
+    return value, value
+
+
+def _time_bounds(
+    expr: str, prior_by_name: dict[str, Prior | DirichletPrior]
+) -> tuple[float, float]:
+    """Encadre les valeurs possibles d'une expression de temps.
+
+    Args:
+        expr: Un terme simple ("1200", "t2") ou deux termes ("t2-d3", "t2+50").
+        prior_by_name: Les priors indexés par nom (`parameter_names_of`).
+
+    Returns:
+        (min, max) ; pour "a-b", la soustraction est croisée :
+        (min_a - max_b, max_a - min_b).
+
+    Raises:
+        ValueError: Si un terme n'est ni un nom de prior ni un nombre
+            (levée par `_term_bounds`).
+    """
+    match = _EXPR_RE.match(expr)
+    if match:
+        name1, operator, name2 = match.groups()
+        min1, max1 = _term_bounds(name1, prior_by_name)
+        min2, max2 = _term_bounds(name2, prior_by_name)
+        return (
+            (min1 - max2, max1 - min2)
+            if operator == "-"
+            else (min1 + min2, max1 + max2)
+        )
+    else:
+        return _term_bounds(expr, prior_by_name)
+
+
+def _order_is_guaranteed(
+    earlier: str,
+    later: str,
+    prior_by_name: dict[str, Prior | DirichletPrior],
+    constraints: list[OrderConstraint],
+) -> bool:
+    min_e, max_e = _time_bounds(earlier, prior_by_name)
+    min_l, max_l = _time_bounds(later, prior_by_name)
+
+    if max_e <= min_l or earlier == later:
+        return True
+    for const in constraints:
+        if (
+            earlier == const.param1
+            and later == const.param2
+            and const.operator in {"<", "<="}
+        ):
+            return True
+        if (
+            later == const.param1
+            and earlier == const.param2
+            and const.operator in {">", ">="}
+        ):
+            return True
+    return False
+
+
+def check_migration_dates_order(
+    priors: list[Prior | DirichletPrior],
+    constraints: list[OrderConstraint],
+    scenarios: list[Scenario],
+) -> None:
+    """Vérifie que les lignes MIG/SMIG d'un même couple ont des dates croissantes.
+
+    `build_demography` trie les événements par date : un arrêt (`MIG ... 0`)
+    tiré avant son début ne fait rien, et la migration dure alors jusqu'au
+    merge, sans message. Le contrôle porte sur chaque couple orienté
+    (source, dest) ; un `SMIG a b` compte pour (a, b) et (b, a). Deux lignes
+    successives d'un couple, dans l'ordre du fichier, doivent avoir un ordre
+    garanti par `_order_is_guaranteed`.
+
+    Args:
+        priors: Les priors de `parse_priors`.
+        constraints: Les conditions d'ordre de `parse_priors`.
+        scenarios: Les scénarios à contrôler.
+
+    Raises:
+        ValueError: Si l'ordre de deux lignes successives d'un couple n'est
+            pas garanti pour toute particule.
+    """
+    prior_by_name = parameter_names_of(priors)
+    for s in scenarios:
+        mig = {}
+        for event in s.events:
+            if not isinstance(event, MigrationEvent):
+                continue
+
+            keys = [(event.source, event.dest)]
+            if event.symmetric:
+                keys.append((event.dest, event.source))
+            for key in keys:
+                if key in mig:
+                    previous = mig[key]
+                    order = _order_is_guaranteed(
+                        previous.time_expr, event.time_expr, prior_by_name, constraints
+                    )
+                    if not order:
+                        keyword_event = "smig" if event.symmetric else "mig"
+                        keyword_previous = "smig" if previous.symmetric else "mig"
+                        line_event = f"{event.time_expr} {keyword_event} {event.source} {event.dest} {event.migration_rate}"
+                        line_previous = f"{previous.time_expr} {keyword_previous} {previous.source} {previous.dest} {previous.migration_rate}"
+                        raise ValueError(
+                            f"Problème d'ordre de migration dans le scénario {s.index}, migration {key[0]} -> {key[1]}. La ligne {line_event} suit la ligne {line_previous}. Ajoutez une condition avant DRAW UNTIL ou bien choisissez d'autres dates ou des bornes de priors disjointes."
+                        )
+                mig[key] = event
 
 
 def check_header_trailer_line(header_text: str) -> None:
@@ -514,7 +654,8 @@ def run_reftable_simulation_snp(
     reference_directory = Path(reference_directory)
     header_text = read_header_text(reference_directory)
     raise_if_serial_with_sex_linked_loci(header_text)
-    priors, _ = parse_priors(header_text)
+    priors, constraints = parse_priors(header_text)
+    check_migration_dates_order(priors, constraints, scenarios)
     check_header_with_dirichlet_prior(priors, scenarios)
     check_header_trailer_line(header_text)
     snp_filename = header_text.splitlines()[0].strip()
@@ -1244,6 +1385,8 @@ def replay_reftable_simulation_snp(
     reference_directory = Path(reference_directory)
     header_text = read_header_text(reference_directory)
     raise_if_serial_with_sex_linked_loci(header_text)
+    _, constraints = parse_priors(header_text)
+    check_migration_dates_order(priors, constraints, scenarios)
     check_header_with_dirichlet_prior(priors, scenarios)
     check_header_trailer_line(header_text)
     snp_filename = header_text.splitlines()[0].strip()
@@ -1417,7 +1560,8 @@ def run_reftable_simulation_dna(
     reference_directory = Path(reference_directory)
     header_text = read_header_text(reference_directory)
     raise_if_serial_with_sex_linked_loci(header_text)
-    priors, _ = parse_priors(header_text)
+    priors, constraints = parse_priors(header_text)
+    check_migration_dates_order(priors, constraints, scenarios)
     check_header_with_dirichlet_prior(priors, scenarios)
     check_header_trailer_line(header_text)
     mss_filename = header_text.splitlines()[0].strip()
@@ -1697,6 +1841,8 @@ def replay_reftable_simulation_dna(
     reference_directory = Path(reference_directory)
     header_text = read_header_text(reference_directory)
     raise_if_serial_with_sex_linked_loci(header_text)
+    _, constraints = parse_priors(header_text)
+    check_migration_dates_order(priors, constraints, scenarios)
     check_header_with_dirichlet_prior(priors, scenarios)
     check_header_trailer_line(header_text)
     mss_filename = header_text.splitlines()[0].strip()
@@ -1863,7 +2009,8 @@ def run_reftable_simulation_microsat(
     reference_directory = Path(reference_directory)
     header_text = read_header_text(reference_directory)
     raise_if_serial_with_sex_linked_loci(header_text)
-    priors, _ = parse_priors(header_text)
+    priors, constraints = parse_priors(header_text)
+    check_migration_dates_order(priors, constraints, scenarios)
     check_header_with_dirichlet_prior(priors, scenarios)
     check_header_trailer_line(header_text)
     mss_filename = header_text.splitlines()[0].strip()
@@ -1999,6 +2146,8 @@ def replay_reftable_simulation_microsat(
     )  # Normalise en path au cas où une str soit passée
     header_text = read_header_text(reference_directory)
     raise_if_serial_with_sex_linked_loci(header_text)
+    priors, constraints = parse_priors(header_text)
+    check_migration_dates_order(priors, constraints, scenarios)
     check_header_with_dirichlet_prior(priors, scenarios)
     check_header_trailer_line(header_text)
     mss_filename = header_text.splitlines()[0].strip()
@@ -2178,7 +2327,8 @@ def run_reftable_simulation_mixed(
     reference_directory = Path(reference_directory)
     header_text = read_header_text(reference_directory)
     raise_if_serial_with_sex_linked_loci(header_text)
-    priors, _ = parse_priors(header_text)
+    priors, constraints = parse_priors(header_text)
+    check_migration_dates_order(priors, constraints, scenarios)
     check_header_with_dirichlet_prior(priors, scenarios)
     check_header_trailer_line(header_text)
     mss_filename = header_text.splitlines()[0].strip()
@@ -2331,6 +2481,8 @@ def replay_reftable_simulation_mixed(
     )  # Normalise en path au cas où une str soit passée
     header_text = read_header_text(reference_directory)
     raise_if_serial_with_sex_linked_loci(header_text)
+    _, constraints = parse_priors(header_text)
+    check_migration_dates_order(priors, constraints, scenarios)
     check_header_with_dirichlet_prior(priors, scenarios)
     check_header_trailer_line(header_text)
     mss_filename = header_text.splitlines()[0].strip()

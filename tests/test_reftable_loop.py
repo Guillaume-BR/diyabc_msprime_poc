@@ -17,16 +17,27 @@ from conftest import (
 )
 
 from bridge.demography_builder import get_parameter_names_used_by_scenario
-from bridge.header_dataclasses import DirichletPrior, SplitEvent
+from bridge.header_dataclasses import (
+    DirichletPrior,
+    MigrationEvent,
+    OrderConstraint,
+    Prior,
+    Scenario,
+    SplitEvent,
+)
 from bridge.prior_parser import is_constant_prior, parse_priors
 from bridge.reftable_loop import (
     ParticleResult,
     _detect_mu,
     _historical_columns_order,
     _kept_param_names_by_scenario,
+    _order_is_guaranteed,
     _split_mutation_and_stat_names,
+    _term_bounds,
+    _time_bounds,
     check_header_trailer_line,
     check_header_with_dirichlet_prior,
+    check_migration_dates_order,
     group_prior_column_names,
     parse_real_reftable_params,
     parse_real_reftable_params_with_group_priors,
@@ -40,6 +51,10 @@ from bridge.reftable_loop import (
     write_reftable_txt,
 )
 from bridge.scenario_parser import is_serial_scenario, parse_header_scenarios
+
+# ----------------------------------------
+# Tests sur le check du header, prior
+# ----------------------------------------
 
 
 def test_detect_mu(header_text_te4, header_text_te2):
@@ -156,6 +171,233 @@ def test_check_header_with_dirichlet_prior_accepts_independent_uniform_rates(
     check_header_with_dirichlet_prior(priors, scenarios)  # ne doit pas lever
 
 
+def test_term_bounds():
+    prior_by_name = {
+        "t1": Prior(
+            name="t1", category="A", law="UN", min=0.0, max=1000, mean=0.0, sdshape=0.0
+        )
+    }
+    term1 = "1200"
+    assert _term_bounds(term1, prior_by_name=prior_by_name) == (1200, 1200)
+
+    term2 = "t1"
+    assert _term_bounds(term2, prior_by_name=prior_by_name) == (0, 1000)
+
+    term3 = "t2"
+    with pytest.raises(ValueError, match="Expression 't2' non évaluable"):
+        _term_bounds(term3, prior_by_name=prior_by_name)
+
+
+def test_time_bounds():
+    prior_by_name = {
+        "t1": Prior(
+            name="t1", category="T", law="UN", min=100, max=1000, mean=0.0, sdshape=0.0
+        ),
+        "d3": Prior(
+            name="d3", category="T", law="UN", min=20, max=50, mean=0.0, sdshape=0.0
+        ),
+    }
+    expr1 = "1200"
+    assert _time_bounds(expr1, prior_by_name=prior_by_name) == (1200, 1200)
+
+    expr2 = "t1"
+    assert _time_bounds(expr2, prior_by_name=prior_by_name) == (100, 1000)
+
+    expr3 = "t2-"
+    with pytest.raises(ValueError, match="Expression 't2-' non évaluable"):
+        _time_bounds(expr3, prior_by_name=prior_by_name)
+
+    expr4 = "t1-d3"
+    assert _time_bounds(expr4, prior_by_name=prior_by_name) == (50, 980)
+
+    expr5 = "t1+d3"
+    assert _time_bounds(expr5, prior_by_name=prior_by_name) == (120, 1050)
+
+    expr6 = "t1+50"
+    assert _time_bounds(expr6, prior_by_name=prior_by_name) == (150, 1050)
+
+    expr7 = "t2+d3"
+    with pytest.raises(ValueError, match="Expression 't2' non évaluable"):
+        _time_bounds(expr7, prior_by_name=prior_by_name)
+
+
+params_time = [50, 100]
+
+
+@pytest.mark.parametrize("max_e", params_time)
+def test_order_is_guaranteed_without_constraints(max_e):
+    prior_by_name = {
+        "te": Prior(
+            name="te", category="T", law="UN", min=20, max=max_e, mean=0.0, sdshape=0.0
+        ),
+        "tl": Prior(
+            name="tl", category="T", law="UN", min=100, max=1000, mean=0.0, sdshape=0.0
+        ),
+    }
+    constraints = []
+    assert _order_is_guaranteed("te", "te", prior_by_name, constraints) is True
+    assert _order_is_guaranteed("te", "tl", prior_by_name, constraints) is True
+    assert _order_is_guaranteed("tl", "te", prior_by_name, constraints) is False
+
+
+params = [
+    ("te", "<", "tl", True),
+    ("te", "<=", "tl", True),
+    ("tl", ">", "te", True),
+    ("tl", ">=", "te", True),
+    ("te", ">", "tl", False),
+    ("tl", "<", "te", False),
+]
+
+
+@pytest.mark.parametrize("param1,operator,param2,result", params)
+def test_order_is_guaranteed_with_constraints(param1, operator, param2, result):
+    prior_by_name = {
+        "te": Prior(
+            name="te", category="T", law="UN", min=20, max=100, mean=0.0, sdshape=0.0
+        ),
+        "tl": Prior(
+            name="tl", category="T", law="UN", min=50, max=1000, mean=0.0, sdshape=0.0
+        ),
+    }
+    constraints = [OrderConstraint(param1=param1, operator=operator, param2=param2)]
+    assert _order_is_guaranteed("te", "tl", prior_by_name, constraints) is result
+
+
+def test_order_is_guaranteed_indirect_constraints():
+    prior_by_name = {
+        "te": Prior(
+            name="te", category="T", law="UN", min=20, max=200, mean=0.0, sdshape=0.0
+        ),
+        "tl": Prior(
+            name="tl", category="T", law="UN", min=100, max=1000, mean=0.0, sdshape=0.0
+        ),
+    }
+
+    constraints = [
+        OrderConstraint(param1="tl", operator=">", param2="tx"),
+        OrderConstraint(param1="tx", operator=">", param2="te"),
+    ]
+    assert _order_is_guaranteed("te", "tl", prior_by_name, constraints) is False
+
+
+def _scenario(*events):
+    return [
+        Scenario(index=1, weight=1.0, initial_pop_size_exprs=[], events=list(events))
+    ]
+
+
+params = [
+    (
+        [
+            MigrationEvent("1200", False, 1, 2, "m"),
+            MigrationEvent("200", False, 1, 2, "0"),
+        ],
+        "1 -> 2",
+    ),
+    (
+        [
+            MigrationEvent("200", False, 1, 2, "m"),
+            MigrationEvent("1200", False, 1, 2, "0"),
+        ],
+        None,
+    ),
+    (
+        [
+            MigrationEvent("1200", True, 1, 2, "m"),
+            MigrationEvent("200", False, 2, 1, "0"),
+        ],
+        "2 -> 1",
+    ),
+    (
+        [
+            MigrationEvent("1200", False, 2, 1, "m"),
+            MigrationEvent("200", True, 1, 2, "0"),
+        ],
+        "2 -> 1",
+    ),
+    (
+        [
+            MigrationEvent("1200", False, 1, 2, "m"),
+            MigrationEvent("200", False, 2, 1, "0"),
+        ],
+        None,
+    ),
+    (
+        [
+            MigrationEvent("200", False, 1, 2, "m"),
+            MigrationEvent("1200", False, 1, 2, "0"),
+            MigrationEvent("1500", False, 1, 2, "m"),
+        ],
+        None,
+    ),
+    (
+        [
+            MigrationEvent("200", False, 1, 2, "m"),
+            MigrationEvent("1200", False, 1, 2, "0"),
+            MigrationEvent("800", False, 1, 2, "m"),
+        ],
+        "800 mig 1 2",
+    ),
+]
+
+
+@pytest.mark.parametrize("events,match", params)
+def test_check_migration_dates_order_without_priors(events, match):
+
+    scenario = _scenario(*events)
+    if match is None:
+        assert check_migration_dates_order([], [], scenario) is None
+    else:
+        with pytest.raises(ValueError, match=match):
+            check_migration_dates_order([], [], scenario)
+
+
+def test_check_migration_dates_order_with_priors():
+    priors = [
+        Prior("ts", "T", "UN", 10, 1000, 0.0, 0.0),
+        Prior("te", "T", "UN", 10, 1000, 0.0, 0.0),
+    ]
+
+    scenarios = _scenario(
+        MigrationEvent("ts", False, 1, 2, "m"), MigrationEvent("te", False, 1, 2, "0")
+    )
+
+    with pytest.raises(ValueError, match="1 -> 2"):
+        check_migration_dates_order(priors, [], scenarios)
+
+    assert (
+        check_migration_dates_order(
+            priors, [OrderConstraint("ts", "<", "te")], scenarios
+        )
+        is None
+    )
+
+
+def test_check_migration_dates_order_on_human(header_text):
+    new_header1 = header_text.replace(
+        "0 sample 4\nt1 split 1 4 2 ra",
+        "0 sample 4\nt2 mig 1 4 ra\nt3 mig 1 4 0\nt1 split 1 4 2 ra",
+    )
+    priors, constraints = parse_priors(new_header1)
+    scenarios = parse_header_scenarios(new_header1)
+    assert check_migration_dates_order(priors, constraints, scenarios) is None
+
+    new_header2 = header_text.replace(
+        "0 sample 4\nt1 split 1 4 2 ra",
+        "0 sample 4\nt3 mig 1 4 ra\nt2 mig 1 4 0\nt1 split 1 4 2 ra",
+    )
+    priors, constraints = parse_priors(new_header2)
+    scenarios = parse_header_scenarios(new_header2)
+    with pytest.raises(ValueError, match="1 -> 4"):
+        check_migration_dates_order(priors, constraints, scenarios)
+
+
+# ----------------------------------------
+# Tests sur la simulation complète
+# ----------------------------------------
+
+
 def test_simulate_from_directory(tmp_path, snp_context_human):
     """Vérifie le point d'entrée pour un sous-dossier de test sous reference/ :
     à partir d'un dossier ne contenant qu'un header.txt et le .snp observé,
@@ -263,6 +505,22 @@ def test_run_reftable_simulation_snp_with_wrong_header_dirichlet(header_text, tm
         run_reftable_simulation_snp(
             reference_directory=tmp_path,
             scenarios=parse_header_scenarios(header_text),
+            nrec=1,
+        )
+
+
+def test_run_reftable_simulation_snp_with_migration(header_text, tmp_path):
+    new_header1 = _check_replace_modification(
+        header_text,
+        "0 sample 4\nt1 split 1 4 2 ra",
+        "0 sample 4\nt3 mig 1 4 ra\nt2 mig 1 4 0\nt1 split 1 4 2 ra",
+    )
+    (tmp_path / "headerRF.txt").write_text(new_header1)
+
+    with pytest.raises(ValueError, match="1 -> 4"):
+        run_reftable_simulation_snp(
+            reference_directory=tmp_path,
+            scenarios=parse_header_scenarios(new_header1),
             nrec=1,
         )
 
