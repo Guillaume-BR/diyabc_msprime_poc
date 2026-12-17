@@ -1344,7 +1344,6 @@ def _run_single_particle_snp_from_values(
 
 def replay_reftable_simulation_snp(
     reference_directory: str | Path,
-    priors: list,
     scenarios: list[Scenario],
     real_reftable_path: str | Path,
     num_loci: int | None = None,
@@ -1385,7 +1384,7 @@ def replay_reftable_simulation_snp(
     reference_directory = Path(reference_directory)
     header_text = read_header_text(reference_directory)
     raise_if_serial_with_sex_linked_loci(header_text)
-    _, constraints = parse_priors(header_text)
+    priors, constraints = parse_priors(header_text)
     check_migration_dates_order(priors, constraints, scenarios)
     check_header_with_dirichlet_prior(priors, scenarios)
     check_header_trailer_line(header_text)
@@ -1806,7 +1805,6 @@ def _run_single_particle_dna_from_values(
 
 def replay_reftable_simulation_dna(
     reference_directory: str | Path,
-    priors: list,
     group_priors_names: list[str],
     scenarios: list[Scenario],
     real_reftable_path: str | Path,
@@ -1841,7 +1839,7 @@ def replay_reftable_simulation_dna(
     reference_directory = Path(reference_directory)
     header_text = read_header_text(reference_directory)
     raise_if_serial_with_sex_linked_loci(header_text)
-    _, constraints = parse_priors(header_text)
+    priors, constraints = parse_priors(header_text)
     check_migration_dates_order(priors, constraints, scenarios)
     check_header_with_dirichlet_prior(priors, scenarios)
     check_header_trailer_line(header_text)
@@ -2109,7 +2107,6 @@ def _run_single_particle_microsat_from_values(
 
 def replay_reftable_simulation_microsat(
     reference_directory: str | Path,
-    priors: list,
     group_priors_names: list[str],
     scenarios: list[Scenario],
     real_reftable_path: str | Path,
@@ -2443,7 +2440,6 @@ def _run_single_particle_mixed_from_values(
 
 def replay_reftable_simulation_mixed(
     reference_directory: str | Path,
-    priors: list,
     group_priors_names: list[str],
     scenarios: list[Scenario],
     real_reftable_path: str | Path,
@@ -2481,7 +2477,7 @@ def replay_reftable_simulation_mixed(
     )  # Normalise en path au cas où une str soit passée
     header_text = read_header_text(reference_directory)
     raise_if_serial_with_sex_linked_loci(header_text)
-    _, constraints = parse_priors(header_text)
+    priors, constraints = parse_priors(header_text)
     check_migration_dates_order(priors, constraints, scenarios)
     check_header_with_dirichlet_prior(priors, scenarios)
     check_header_trailer_line(header_text)
