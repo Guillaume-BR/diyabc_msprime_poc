@@ -34,12 +34,14 @@ from bridge.observed_data import (
 )
 
 
-def test_detect_snp_file_type():
+@pytest.mark.parametrize(
+    "file,ind_pool", [(OBSERVED_SNP_FILE_HUMAN, "IND")(OBSERVED_SNP_FILE_TE4, "POOL")]
+)
+def test_detect_snp_file_type(file, ind_pool):
     """Vérifie que le type de fichier .snp : INDSEQ (individus par ligne) ou
     POOLSEQ (pools par ligne) est correctement détecté pour les fichiers de
     référence human et toy_example4."""
-    assert detect_snp_file_type(OBSERVED_SNP_FILE_HUMAN) == "IND"
-    assert detect_snp_file_type(OBSERVED_SNP_FILE_TE4) == "POOL"
+    assert detect_snp_file_type(file) == ind_pool
 
 
 def test_count_individuals_per_sample():
@@ -61,37 +63,46 @@ def test_sample_index_to_name():
     assert mapping == {1: "ASW", 2: "YRI", 3: "CHB", 4: "GBR"}
 
 
-def test_parse_sex_ratio():
+@pytest.mark.parametrize(
+    "file,sex_ratio",
+    [
+        (OBSERVED_SNP_FILE_HUMAN, 0.5),
+        (OBSERVED_SNP_FILE_TE5, 0.428571 / (1 + 0.428571)),
+    ],
+)
+def test_parse_sex_ratio(file, sex_ratio):
     """Vérifie que le parsing du fichier snp renvoie bien la bonne
     proportion."""
-    sex_ratio_human = parse_sex_ratio(OBSERVED_SNP_FILE_HUMAN)
-    sex_ratio_te5 = parse_sex_ratio(OBSERVED_SNP_FILE_TE5)
-    assert sex_ratio_human == 0.5
-    assert sex_ratio_te5 == 0.428571 / (1 + 0.428571)
+    assert parse_sex_ratio(file) == sex_ratio
 
 
-def test_parse_maf_ratio():
+@pytest.mark.parametrize(
+    "file,maf_ratio",
+    [
+        (OBSERVED_SNP_FILE_HUMAN, 0.0),
+        (OBSERVED_SNP_FILE_TE5, 0.0),
+        (OBSERVED_SNP_FILE_TE3, 0.05),
+    ],
+)
+def test_parse_maf_ratio(file, maf_ratio):
     """Vérifie que le parsing du fichier snp renvoie bien la bonne
     proportion."""
-    maf_ratio_human = parse_maf_ratio(OBSERVED_SNP_FILE_HUMAN)
-    maf_ratio_te5 = parse_maf_ratio(OBSERVED_SNP_FILE_TE5)
-    maf_ratio_te3 = parse_maf_ratio(OBSERVED_SNP_FILE_TE3)
-    assert maf_ratio_human == 0.0
-    assert maf_ratio_te5 == 0.0
-    assert maf_ratio_te3 == 0.05
+    assert parse_maf_ratio(file) == maf_ratio
 
 
-def test_parse_mrc_ratio():
+@pytest.mark.parametrize(
+    "file,mrc_ratio",
+    [
+        (OBSERVED_SNP_FILE_HUMAN, 1),
+        (OBSERVED_SNP_FILE_TE5, 1),
+        (OBSERVED_SNP_FILE_TE3, 1),
+        (OBSERVED_SNP_FILE_TE4, 5),
+    ],
+)
+def test_parse_mrc_ratio(file, mrc_ratio):
     """Vérifie que le parsing du fichier snp renvoie bien la bonne
     proportion."""
-    mrc_ratio_human = parse_mrc_ratio(OBSERVED_SNP_FILE_HUMAN)
-    mrc_ratio_te5 = parse_mrc_ratio(OBSERVED_SNP_FILE_TE5)
-    mrc_ratio_te3 = parse_mrc_ratio(OBSERVED_SNP_FILE_TE3)
-    mrc_ratio_te4 = parse_mrc_ratio(OBSERVED_SNP_FILE_TE4)
-    assert mrc_ratio_human == 1
-    assert mrc_ratio_te5 == 1
-    assert mrc_ratio_te3 == 1
-    assert mrc_ratio_te4 == 5
+    assert parse_mrc_ratio(file) == mrc_ratio
 
 
 def test_observed_reads(header_text_te4):

@@ -171,24 +171,41 @@ def test_check_header_with_dirichlet_prior_accepts_independent_uniform_rates(
     check_header_with_dirichlet_prior(priors, scenarios)  # ne doit pas lever
 
 
-def test_term_bounds():
+params = [
+    ("1200", (1200, 1200), None),
+    ("t1", (0, 1000), None),
+    ("t2", None, "Expression 't2' non évaluable"),
+]
+
+
+@pytest.mark.parametrize("term,result,match", params)
+def test_term_bounds(term, result, match):
     prior_by_name = {
         "t1": Prior(
             name="t1", category="A", law="UN", min=0.0, max=1000, mean=0.0, sdshape=0.0
         )
     }
-    term1 = "1200"
-    assert _term_bounds(term1, prior_by_name=prior_by_name) == (1200, 1200)
 
-    term2 = "t1"
-    assert _term_bounds(term2, prior_by_name=prior_by_name) == (0, 1000)
-
-    term3 = "t2"
-    with pytest.raises(ValueError, match="Expression 't2' non évaluable"):
-        _term_bounds(term3, prior_by_name=prior_by_name)
+    if match is None:
+        assert _term_bounds(term, prior_by_name=prior_by_name) == result
+    else:
+        with pytest.raises(ValueError, match=match):
+            _term_bounds(term, prior_by_name=prior_by_name)
 
 
-def test_time_bounds():
+params = [
+    ("1200", (1200, 1200), None),
+    ("t1", (100, 1000), None),
+    ("t2", None, "Expression 't2' non évaluable"),
+    ("t1-d3", (50, 980), None),
+    ("t1+d3", (120, 1050), None),
+    ("t1+50", (150, 1050), None),
+    ("t2+d3", None, "Expression 't2' non évaluable"),
+]
+
+
+@pytest.mark.parametrize("expr,result,match", params)
+def test_time_bounds(expr, result, match):
     prior_by_name = {
         "t1": Prior(
             name="t1", category="T", law="UN", min=100, max=1000, mean=0.0, sdshape=0.0
@@ -197,28 +214,12 @@ def test_time_bounds():
             name="d3", category="T", law="UN", min=20, max=50, mean=0.0, sdshape=0.0
         ),
     }
-    expr1 = "1200"
-    assert _time_bounds(expr1, prior_by_name=prior_by_name) == (1200, 1200)
 
-    expr2 = "t1"
-    assert _time_bounds(expr2, prior_by_name=prior_by_name) == (100, 1000)
-
-    expr3 = "t2-"
-    with pytest.raises(ValueError, match="Expression 't2-' non évaluable"):
-        _time_bounds(expr3, prior_by_name=prior_by_name)
-
-    expr4 = "t1-d3"
-    assert _time_bounds(expr4, prior_by_name=prior_by_name) == (50, 980)
-
-    expr5 = "t1+d3"
-    assert _time_bounds(expr5, prior_by_name=prior_by_name) == (120, 1050)
-
-    expr6 = "t1+50"
-    assert _time_bounds(expr6, prior_by_name=prior_by_name) == (150, 1050)
-
-    expr7 = "t2+d3"
-    with pytest.raises(ValueError, match="Expression 't2' non évaluable"):
-        _time_bounds(expr7, prior_by_name=prior_by_name)
+    if match is None:
+        assert _time_bounds(expr, prior_by_name=prior_by_name) == result
+    else:
+        with pytest.raises(ValueError, match=match):
+            _time_bounds(expr, prior_by_name=prior_by_name)
 
 
 params_time = [50, 100]

@@ -94,13 +94,15 @@ from bridge.scenario_parser import parse_header_scenarios
 
 # Petit helper pour créer un TreeSequence minimal avec une population et un
 # individu, pour tester compute_sample_layout
+def _two_pop_split_demography():
+    demography = _two_pop_split_demography()
+    return demography
+
+
 def _ts_from_sample_sets(sample_sets):
     """TreeSequence minimale pour tester un layout : la topologie n'importe
     pas."""
-    demography = msprime.Demography()
-    for name in ("pop1", "pop2", "anc"):
-        demography.add_population(name=name, initial_size=1000)
-    demography.add_population_split(time=500, derived=["pop1", "pop2"], ancestral="anc")
+    demography = _two_pop_split_demography()
     return msprime.sim_ancestry(
         samples=sample_sets,
         demography=demography,
@@ -309,25 +311,28 @@ def test_simulate_shared_ancestry_loci(header_text):
     assert all(t is trees[0] for t in trees)
 
 
-def test_simulate_genotypes_for_locus_type(snp_context_te5):
+@pytest.mark.parametrize("locus_type", ["A", "X", "Y", "M", "H"])
+def test_simulate_genotypes_for_locus_type(snp_context_te5, locus_type):
     demography, _ = build_random_demography_for_scenario_index(
         snp_context_te5.header_text, scenario_index=1, seed=42
     )
-    for locus_type in ["A", "X", "Y", "M", "H"]:
-        genotypes = simulate_genotypes_for_locus_type(
-            demography=demography,
-            locus_type=locus_type,
-            context=snp_context_te5,
-            num_loci=5,
-            seed=42,
-        )
-        assert len(list(genotypes)) == 5
-        for locus_genotypes in genotypes:
-            all_genotypes = [g for genos in locus_genotypes.values() for g in genos]
-            assert set(all_genotypes) == {
-                0,
-                1,
-            }, f"Locus non polymorphe : {locus_genotypes}"
+    genotypes = simulate_genotypes_for_locus_type(
+        demography=demography,
+        locus_type=locus_type,
+        context=snp_context_te5,
+        num_loci=5,
+        seed=42,
+    )
+    list_gen = list(
+        genotypes
+    )  # sinon On consomme le générateur avec len(list(genotypes))
+    assert len(list_gen) == 5
+    for locus_genotypes in list_gen:
+        all_genotypes = [g for genos in locus_genotypes.values() for g in genos]
+        assert set(all_genotypes) == {
+            0,
+            1,
+        }, f"Locus non polymorphe : {locus_genotypes}"
 
 
 @pytest.mark.parametrize("sex_ratio", [0.1, 0.3, 0.5, 0.7, 0.9])
@@ -1219,10 +1224,7 @@ def test_simulate_snp_genotypes_raises_on_layout_ploidy_mismatch():
     Le cas reproduit la vraie erreur qui a motivé le garde : un layout
     calculé sur une ts DIPLOÏDE, passé à une simulation HAPLOÏDE.
     """
-    demography = msprime.Demography()
-    for name in ("pop1", "pop2", "anc"):
-        demography.add_population(name=name, initial_size=1000)
-    demography.add_population_split(time=500, derived=["pop1", "pop2"], ancestral="anc")
+    demography = _two_pop_split_demography()
     samples = {"pop1": 7, "pop2": 3}
 
     diploid_ts = next(
@@ -1249,10 +1251,7 @@ def test_simulate_snp_genotypes_accepts_a_consistent_layout():
     Sans cette assertion, un garde trop strict (qui refuserait tout
     layout fourni) passerait le test de levée sans qu'on s'en aperçoive.
     """
-    demography = msprime.Demography()
-    for name in ("pop1", "pop2", "anc"):
-        demography.add_population(name=name, initial_size=1000)
-    demography.add_population_split(time=500, derived=["pop1", "pop2"], ancestral="anc")
+    demography = _two_pop_split_demography()
     samples = {"pop1": 7, "pop2": 3}
 
     reference_ts = next(
@@ -1276,14 +1275,19 @@ def test_simulate_snp_genotypes_accepts_a_consistent_layout():
     }
 
 
-def test_with_maf_filter_with_same_layout_matches_null_maf():
+# ------------------------------------------------------------
+# Tests sur with_maf_filter et with_maf_filter_shared_ancestry
+# -------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "maf", [pytest.param(0.0, id="maf_nul"), pytest.param(0.05, id="maf_non_nul")]
+)
+def test_with_maf_filter_with_same_layout(maf):
     """Vérifie que l'argument si l'argument layout correspond à
     compute_population_layout(ts) ne change pas le résultat de
     with_maf_filter."""
-    demography = msprime.Demography()
-    for name in ("pop1", "pop2", "anc"):
-        demography.add_population(name=name, initial_size=1000)
-    demography.add_population_split(time=500, derived=["pop1", "pop2"], ancestral="anc")
+    demography = _two_pop_split_demography()
     sample_sets = [
         msprime.SampleSet(7, "pop1"),
         msprime.SampleSet(3, "pop2"),
@@ -1299,49 +1303,20 @@ def test_with_maf_filter_with_same_layout_matches_null_maf():
         counts_per_sample={"pop1": 7, "pop2": 3},
     )
     result_without_layout = with_maf_filter(
-        demography, sample_sets, num_loci=10, maf=0.0, seed=123, ploidy=2
+        demography, sample_sets, num_loci=10, maf=maf, seed=123, ploidy=2
     )
 
     assert list(result_with_layout) == list(result_without_layout)
 
 
-def test_with_maf_filter_with_same_layout_matches_nonnull_maf():
+@pytest.mark.parametrize(
+    "maf", [pytest.param(0.0, id="maf_nul"), pytest.param(0.05, id="maf_non_nul")]
+)
+def test_with_maf_filter_with_different_layout(maf):
     """Vérifie que l'argument layout ne change pas le résultat de
-    with_maf_filter si le MAF est nul, même si le layout est différent de
+    with_maf_filter si le MAF est nul ou non, même si le layout est différent de
     compute_population_layout(ts)."""
-    demography = msprime.Demography()
-    for name in ("pop1", "pop2", "anc"):
-        demography.add_population(name=name, initial_size=1000)
-    demography.add_population_split(time=500, derived=["pop1", "pop2"], ancestral="anc")
-    sample_sets = [
-        msprime.SampleSet(7, "pop1"),
-        msprime.SampleSet(3, "pop2"),
-    ]
-
-    result_with_layout = with_maf_filter(
-        demography,
-        sample_sets,
-        num_loci=10,
-        maf=0.05,
-        seed=123,
-        ploidy=2,
-        counts_per_sample={"pop1": 7, "pop2": 3},
-    )
-    result_without_layout = with_maf_filter(
-        demography, sample_sets, num_loci=10, maf=0.05, seed=123, ploidy=2
-    )
-
-    assert list(result_with_layout) == list(result_without_layout)
-
-
-def test_with_maf_filter_with_different_layout_null_maf():
-    """Vérifie que l'argument layout ne change pas le résultat de
-    with_maf_filter si le MAF est nul, même si le layout est différent de
-    compute_population_layout(ts)."""
-    demography = msprime.Demography()
-    for name in ("pop1", "pop2", "anc"):
-        demography.add_population(name=name, initial_size=1000)
-    demography.add_population_split(time=500, derived=["pop1", "pop2"], ancestral="anc")
+    demography = _two_pop_split_demography()
     sample_sets = [
         msprime.SampleSet(7, "pop1"),
         msprime.SampleSet(3, "pop2"),
@@ -1372,54 +1347,7 @@ def test_with_maf_filter_with_different_layout_null_maf():
     )
 
     without_layout = with_maf_filter(
-        demography, sample_sets, num_loci=10, maf=0.0, seed=123, ploidy=2
-    )
-
-    for split, plain in zip(with_split, without_layout, strict=True):
-        assert list(split) == ["pop1_a", "pop1_b", "pop2_a", "pop2_b"]  # discrimine
-        assert split["pop1_a"] + split["pop1_b"] == plain["pop1"]  # recollement
-        assert split["pop2_a"] + split["pop2_b"] == plain["pop2"]
-
-
-def test_with_maf_filter_with_different_layout_nonnull_maf():
-    """Vérifie que l'argument layout ne change pas le résultat de
-    with_maf_filter si le MAF est non nul, même si le layout est différent de
-    compute_population_layout(ts)."""
-    demography = msprime.Demography()
-    for name in ("pop1", "pop2", "anc"):
-        demography.add_population(name=name, initial_size=1000)
-    demography.add_population_split(time=500, derived=["pop1", "pop2"], ancestral="anc")
-    sample_sets = [
-        msprime.SampleSet(7, "pop1"),
-        msprime.SampleSet(3, "pop2"),
-    ]
-
-    ts = msprime.sim_ancestry(
-        samples=sample_sets,
-        demography=demography,
-        sequence_length=1,
-        random_seed=3,
-    )
-
-    layout = compute_population_layout(ts)
-    split_layout = []
-    for sample_name, node_ids in layout:
-        half = len(node_ids) // 2
-        split_layout.append((f"{sample_name}_a", node_ids[:half]))
-        split_layout.append((f"{sample_name}_b", node_ids[half:]))
-
-    with_split = with_maf_filter(
-        demography,
-        sample_sets,
-        num_loci=10,
-        maf=0.05,
-        seed=123,
-        ploidy=2,
-        counts_per_sample={"pop1_a": 4, "pop1_b": 3, "pop2_a": 2, "pop2_b": 1},
-    )
-
-    without_layout = with_maf_filter(
-        demography, sample_sets, num_loci=10, maf=0.05, seed=123, ploidy=2
+        demography, sample_sets, num_loci=10, maf=maf, seed=123, ploidy=2
     )
 
     for split, plain in zip(with_split, without_layout, strict=True):
@@ -1429,6 +1357,81 @@ def test_with_maf_filter_with_different_layout_nonnull_maf():
 
 
 # test relatifs à with_maf_filter_shared_ancestry
+@pytest.mark.parametrize(
+    "maf", [pytest.param(0.0, id="maf_nul"), pytest.param(0.05, id="maf_non_nul")]
+)
+def test_with_maf_filter_shared_ancestry_with_same_layout(maf):
+    """Vérifie que l'argument si l'argument layout correspond à
+    compute_population_layout(ts) ne change pas le résultat de
+    with_maf_filter."""
+    demography = _two_pop_split_demography()
+    sample_sets = [
+        msprime.SampleSet(7, "pop1"),
+        msprime.SampleSet(3, "pop2"),
+    ]
+
+    result_with_layout = with_maf_filter_shared_ancestry(
+        demography,
+        sample_sets,
+        num_loci=10,
+        maf=0.0,
+        seed=123,
+        ploidy=1,
+        counts_per_sample={"pop1": 7, "pop2": 3},
+    )
+    result_without_layout = with_maf_filter_shared_ancestry(
+        demography, sample_sets, num_loci=10, maf=maf, seed=123, ploidy=1
+    )
+
+    assert list(result_with_layout) == list(result_without_layout)
+
+
+@pytest.mark.parametrize(
+    "maf", [pytest.param(0.0, id="maf_nul"), pytest.param(0.05, id="maf_non_nul")]
+)
+def test_with_maf_filter_shared_ancestry_with_different_layout(maf):
+    """Vérifie que l'argument layout ne change pas le résultat de
+    with_maf_filter_shared_ancestry si le MAF est nul ou non, même si le layout est
+    différent de compute_population_layout(ts)."""
+    demography = _two_pop_split_demography()
+    sample_sets = [
+        msprime.SampleSet(7, "pop1"),
+        msprime.SampleSet(3, "pop2"),
+    ]
+
+    ts = msprime.sim_ancestry(
+        samples=sample_sets,
+        demography=demography,
+        sequence_length=1,
+        random_seed=3,
+        ploidy=1,
+    )
+
+    layout = compute_population_layout(ts)
+    split_layout = []
+    for sample_name, node_ids in layout:
+        half = len(node_ids) // 2
+        split_layout.append((f"{sample_name}_a", node_ids[:half]))
+        split_layout.append((f"{sample_name}_b", node_ids[half:]))
+
+    with_split = with_maf_filter_shared_ancestry(
+        demography,
+        sample_sets,
+        num_loci=10,
+        maf=0.0,
+        seed=123,
+        ploidy=1,
+        counts_per_sample={"pop1_a": 4, "pop1_b": 3, "pop2_a": 2, "pop2_b": 1},
+    )
+
+    without_layout = with_maf_filter_shared_ancestry(
+        demography, sample_sets, num_loci=10, maf=maf, seed=123, ploidy=1
+    )
+
+    for split, plain in zip(with_split, without_layout, strict=True):
+        assert list(split) == ["pop1_a", "pop1_b", "pop2_a", "pop2_b"]  # discrimine
+        assert split["pop1_a"] + split["pop1_b"] == plain["pop1"]  # recollement
+        assert split["pop2_a"] + split["pop2_b"] == plain["pop2"]
 
 
 def test_with_maf_filter_shared_ancestry_no_filter_matches_direct_call(
@@ -1486,167 +1489,13 @@ def test_with_maf_filter_shared_ancestry_rejects_low_maf_loci(header_text_te5):
     maf = 0.2
     loci = list(
         with_maf_filter_shared_ancestry(
-            rescaled_demography, samples, num_loci, maf=maf, seed=7, ploidy=1
+            rescaled_demography, samples, num_loci, maf=0.05, seed=7, ploidy=1
         )
     )
 
     assert len(loci) == num_loci
     for locus_genotypes in loci:
         assert observed_maf(locus_genotypes) >= maf
-
-
-def test_with_maf_filter_shared_ancestry_with_same_layout_matches_null_maf():
-    """Vérifie que l'argument si l'argument layout correspond à
-    compute_population_layout(ts) ne change pas le résultat de
-    with_maf_filter."""
-    demography = msprime.Demography()
-    for name in ("pop1", "pop2", "anc"):
-        demography.add_population(name=name, initial_size=1000)
-    demography.add_population_split(time=500, derived=["pop1", "pop2"], ancestral="anc")
-    sample_sets = [
-        msprime.SampleSet(7, "pop1"),
-        msprime.SampleSet(3, "pop2"),
-    ]
-
-    result_with_layout = with_maf_filter_shared_ancestry(
-        demography,
-        sample_sets,
-        num_loci=10,
-        maf=0.0,
-        seed=123,
-        ploidy=1,
-        counts_per_sample={"pop1": 7, "pop2": 3},
-    )
-    result_without_layout = with_maf_filter_shared_ancestry(
-        demography, sample_sets, num_loci=10, maf=0.0, seed=123, ploidy=1
-    )
-
-    assert list(result_with_layout) == list(result_without_layout)
-
-
-def test_with_maf_filter_shared_ancestry_with_same_layout_matches_nonnull_maf():
-    """Vérifie que l'argument layout ne change pas le résultat de
-    with_maf_filter si le MAF est nul, même si le layout est différent de
-    compute_population_layout(ts)."""
-    demography = msprime.Demography()
-    for name in ("pop1", "pop2", "anc"):
-        demography.add_population(name=name, initial_size=1000)
-    demography.add_population_split(time=500, derived=["pop1", "pop2"], ancestral="anc")
-    sample_sets = [
-        msprime.SampleSet(7, "pop1"),
-        msprime.SampleSet(3, "pop2"),
-    ]
-
-    result_with_layout = with_maf_filter_shared_ancestry(
-        demography,
-        sample_sets,
-        num_loci=10,
-        maf=0.05,
-        seed=123,
-        ploidy=1,
-        counts_per_sample={"pop1": 7, "pop2": 3},
-    )
-    result_without_layout = with_maf_filter_shared_ancestry(
-        demography, sample_sets, num_loci=10, maf=0.05, seed=123, ploidy=1
-    )
-
-    assert list(result_with_layout) == list(result_without_layout)
-
-
-def test_with_maf_filter_shared_ancestry_with_different_layout_null_maf():
-    """Vérifie que l'argument layout ne change pas le résultat de
-    with_maf_filter_shared_ancestry si le MAF est nul, même si le layout est
-    différent de compute_population_layout(ts)."""
-    demography = msprime.Demography()
-    for name in ("pop1", "pop2", "anc"):
-        demography.add_population(name=name, initial_size=1000)
-    demography.add_population_split(time=500, derived=["pop1", "pop2"], ancestral="anc")
-    sample_sets = [
-        msprime.SampleSet(7, "pop1"),
-        msprime.SampleSet(3, "pop2"),
-    ]
-
-    ts = msprime.sim_ancestry(
-        samples=sample_sets,
-        demography=demography,
-        sequence_length=1,
-        random_seed=3,
-        ploidy=1,
-    )
-
-    layout = compute_population_layout(ts)
-    split_layout = []
-    for sample_name, node_ids in layout:
-        half = len(node_ids) // 2
-        split_layout.append((f"{sample_name}_a", node_ids[:half]))
-        split_layout.append((f"{sample_name}_b", node_ids[half:]))
-
-    with_split = with_maf_filter_shared_ancestry(
-        demography,
-        sample_sets,
-        num_loci=10,
-        maf=0.0,
-        seed=123,
-        ploidy=1,
-        counts_per_sample={"pop1_a": 4, "pop1_b": 3, "pop2_a": 2, "pop2_b": 1},
-    )
-
-    without_layout = with_maf_filter_shared_ancestry(
-        demography, sample_sets, num_loci=10, maf=0.0, seed=123, ploidy=1
-    )
-
-    for split, plain in zip(with_split, without_layout, strict=True):
-        assert list(split) == ["pop1_a", "pop1_b", "pop2_a", "pop2_b"]  # discrimine
-        assert split["pop1_a"] + split["pop1_b"] == plain["pop1"]  # recollement
-        assert split["pop2_a"] + split["pop2_b"] == plain["pop2"]
-
-
-def test_with_maf_filter_shared_ancestry_with_different_layout_nonnull_maf():
-    """Vérifie que l'argument layout ne change pas le résultat de
-    with_maf_filter_shared_ancestry si le MAF est non nul, même si le layout
-    est différent de compute_population_layout(ts)."""
-    demography = msprime.Demography()
-    for name in ("pop1", "pop2", "anc"):
-        demography.add_population(name=name, initial_size=1000)
-    demography.add_population_split(time=500, derived=["pop1", "pop2"], ancestral="anc")
-    sample_sets = [
-        msprime.SampleSet(7, "pop1"),
-        msprime.SampleSet(3, "pop2"),
-    ]
-
-    ts = msprime.sim_ancestry(
-        samples=sample_sets,
-        demography=demography,
-        sequence_length=1,
-        random_seed=3,
-        ploidy=1,
-    )
-
-    layout = compute_population_layout(ts)
-    split_layout = []
-    for sample_name, node_ids in layout:
-        half = len(node_ids) // 2
-        split_layout.append((f"{sample_name}_a", node_ids[:half]))
-        split_layout.append((f"{sample_name}_b", node_ids[half:]))
-
-    with_split = with_maf_filter_shared_ancestry(
-        demography,
-        sample_sets,
-        num_loci=10,
-        maf=0.05,
-        seed=123,
-        ploidy=1,
-        counts_per_sample={"pop1_a": 4, "pop1_b": 3, "pop2_a": 2, "pop2_b": 1},
-    )
-
-    without_layout = with_maf_filter_shared_ancestry(
-        demography, sample_sets, num_loci=10, maf=0.05, seed=123, ploidy=1
-    )
-
-    for split, plain in zip(with_split, without_layout, strict=True):
-        assert list(split) == ["pop1_a", "pop1_b", "pop2_a", "pop2_b"]  # discrimine
-        assert split["pop1_a"] + split["pop1_b"] == plain["pop1"]  # recollement
-        assert split["pop2_a"] + split["pop2_b"] == plain["pop2"]
 
 
 # ------------------------------------------------------
@@ -1795,59 +1644,45 @@ def test_transition_matrix_jk():
     assert np.allclose(transition_matrix, expected_matrix)
 
 
-def test_transition_matrix_k2p():
-    """Vérifie que la matrice de transition est bien construite pour le modèle
-    K2P."""
+params = [
+    ("K2P", np.array([[0, 1, 2, 1], [1, 0, 1, 2], [2, 1, 0, 1], [1, 2, 1, 0]])),
+    (
+        "HKY",
+        np.array(
+            [
+                [0, 0.2, 0.6, 0.4],
+                [0.1, 0, 0.3, 0.8],
+                [0.2, 0.2, 0, 0.4],
+                [0.1, 0.4, 0.3, 0],
+            ]
+        ),
+    ),
+    (
+        "TN",
+        np.array(
+            [
+                [0, 0.2, 0.6, 0.4],
+                [0.1, 0, 0.3, 1.2],
+                [0.2, 0.2, 0, 0.4],
+                [0.1, 0.6, 0.3, 0],
+            ]
+        ),
+    ),
+]
+
+
+@pytest.mark.parametrize("name_model,matrix_before", params)
+def test_transition_matrix_model(name_model, matrix_before):
+    """Vérifie que la matrice de transition est bien construite pour les différents modèles"""
     kappas = (2, 3)
     frequences_by_locus = {"pi_A": 0.1, "pi_C": 0.2, "pi_G": 0.3, "pi_T": 0.4}
     # test pour le modèle K2P
-    name_model = "K2P"
     transition_matrix = build_transition_matrix_dna(
         name_model, kappas, frequences_by_locus
     )
-    before_normalisation = np.array(
-        [[0, 1, 2, 1], [1, 0, 1, 2], [2, 1, 0, 1], [1, 2, 1, 0]]
-    )
+    before_normalisation = matrix_before
     expected_matrix = before_normalisation / before_normalisation.sum(
         axis=1, keepdims=True
-    )
-    assert np.allclose(transition_matrix, expected_matrix)
-
-
-def test_transition_matrix_hky():
-    """Vérifie que la matrice de transition est bien construite pour le modèle
-    HKY."""
-    kappas = (2, 3)
-    frequences_by_locus = {"pi_A": 0.1, "pi_C": 0.2, "pi_G": 0.3, "pi_T": 0.4}
-    # test pour le modèle HKY
-    name_model = "HKY"
-    before_normalisation = np.array(
-        [[0, 0.2, 0.6, 0.4], [0.1, 0, 0.3, 0.8], [0.2, 0.2, 0, 0.4], [0.1, 0.4, 0.3, 0]]
-    )
-    expected_matrix = before_normalisation / before_normalisation.sum(
-        axis=1, keepdims=True
-    )
-    transition_matrix = build_transition_matrix_dna(
-        name_model, kappas, frequences_by_locus
-    )
-    assert np.allclose(transition_matrix, expected_matrix)
-
-
-def test_transition_matrix_tn():
-    """Vérifie que la matrice de transition est bien construite pour le modèle
-    TN."""
-    kappas = (2, 3)
-    frequences_by_locus = {"pi_A": 0.1, "pi_C": 0.2, "pi_G": 0.3, "pi_T": 0.4}
-    # test pour le modèle TN
-    name_model = "TN"
-    before_normalisation = np.array(
-        [[0, 0.2, 0.6, 0.4], [0.1, 0, 0.3, 1.2], [0.2, 0.2, 0, 0.4], [0.1, 0.6, 0.3, 0]]
-    )
-    expected_matrix = before_normalisation / before_normalisation.sum(
-        axis=1, keepdims=True
-    )
-    transition_matrix = build_transition_matrix_dna(
-        name_model, kappas, frequences_by_locus
     )
     assert np.allclose(transition_matrix, expected_matrix)
 
@@ -1979,10 +1814,7 @@ def test_grouping_loci_by_group_and_heritage_null_length():
 
 def test_independent_family_trees(header_text_te2):
     list_loci = parse_loci_description(header_text_te2)
-    demography = msprime.Demography()
-    for name in ("pop1", "pop2", "anc"):
-        demography.add_population(name=name, initial_size=1000)
-    demography.add_population_split(time=500, derived=["pop1", "pop2"], ancestral="anc")
+    demography = _two_pop_split_demography()
     _dna_ancestries = _simulate_ancestries_for_loci(
         list_loci,
         family="S",
@@ -2015,10 +1847,7 @@ def test_independent_family_trees(header_text_te2):
 
 
 def _te2_demography():
-    demography = msprime.Demography()
-    for name in ("pop1", "pop2", "anc"):
-        demography.add_population(name=name, initial_size=1000)
-    demography.add_population_split(time=500, derived=["pop1", "pop2"], ancestral="anc")
+    demography = _two_pop_split_demography()
     return demography
 
 
@@ -2096,10 +1925,7 @@ def test_batch_A_counter():
             dnalength=200,
         ),
     ]
-    demography = msprime.Demography()
-    for name in ("pop1", "pop2", "anc"):
-        demography.add_population(name=name, initial_size=1000)
-    demography.add_population_split(time=500, derived=["pop1", "pop2"], ancestral="anc")
+    demography = _two_pop_split_demography()
     _dna_ancestries = _simulate_ancestries_for_loci(
         list_loci,
         family="S",
@@ -2285,12 +2111,10 @@ def test_dna_mutation_simulation_per_locus(dna_context_te2, dna_context_te2_xy):
     assert ts2.tables.edges == ts3.tables.edges
 
 
-def test_ms_dna_ancestry_parameters_for_heritage(header_text_te2):
-    """Vérifie le dispatch démographie/ploïdie par type d'héritage pour les
+def test_ms_dna_ancestry_parameters_for_heritage_a(header_text_te2):
+    """Vérifie le dispatch démographie/ploïdie pour le type d'héritage A pour les
     loci ADN, exactement le même que celui de simulate_genotypes_for_locus_type
-    côté SNP : <A> -- démographie inchangée, ploidy=2 ; <H>/<M> -- démographie
-    rescalée par coalescence_coefficient/2, ploidy=1 ; <X>/<Y> -- pas supportés
-    sur .mss (pas de sexe par individu dans ce format)."""
+    côté SNP : <A> - démographie inchangée"""
     demography, _ = build_random_demography_for_scenario_index(
         header_text_te2, scenario_index=1, seed=42
     )
@@ -2302,16 +2126,27 @@ def test_ms_dna_ancestry_parameters_for_heritage(header_text_te2):
     assert ploidy == 2
     assert resolved_demography is demography
 
-    for heritage in ("H", "M", "X", "Y"):
-        rescaled_demography, ploidy = ms_dna_ancestry_parameters_for_heritage(
-            heritage, demography, sex_ratio
-        )
-        assert ploidy == 1
-        factor = coalescence_coefficient(heritage, sex_ratio) / 2
-        for pop, rescaled_pop in zip(
-            demography.populations, rescaled_demography.populations, strict=True
-        ):
-            assert rescaled_pop.initial_size == pytest.approx(pop.initial_size * factor)
+
+@pytest.mark.parametrize("heritage", ["H", "M", "X", "Y"])
+def test_ms_dna_ancestry_parameters_for_heritage_rescaled(header_text_te2, heritage):
+    """
+    Vérifie le dispatch démographie/ploïdie pour le type d'héritage H,M,X,Y pour les
+    loci ADN, ; <H>/<M> -- démographie
+    rescalée par coalescence_coefficient/2, ploidy=1 ; <X>/<Y> -- pas supportés
+    sur .mss (pas de sexe par individu dans ce format)."""
+    demography, _ = build_random_demography_for_scenario_index(
+        header_text_te2, scenario_index=1, seed=42
+    )
+    sex_ratio = 0.4
+    rescaled_demography, ploidy = ms_dna_ancestry_parameters_for_heritage(
+        heritage, demography, sex_ratio
+    )
+    assert ploidy == 1
+    factor = coalescence_coefficient(heritage, sex_ratio) / 2
+    for pop, rescaled_pop in zip(
+        demography.populations, rescaled_demography.populations, strict=True
+    ):
+        assert rescaled_pop.initial_size == pytest.approx(pop.initial_size * factor)
 
 
 def test_dna_mutation_simulation_per_locus_ploidy_matches_heritage(dna_context_te2):
@@ -2443,25 +2278,19 @@ def test_place_gsm_row_on_dense_grid():
     )
 
 
-def test_sni_row_on_dense_grid():
+@pytest.mark.parametrize(
+    "position, expected",
+    [
+        pytest.param(3, [0, 0, 0.5, 0, 0.5, 0], id="milieu"),
+        pytest.param(0, [0.5, 0.5, 0, 0, 0, 0], id="bord_kmin"),
+        pytest.param(5, [0, 0, 0, 0, 0.5, 0.5], id="bord_kmax"),
+    ],
+)
+def test_sni_row_on_dense_grid(position, expected):
     """Vérifie que la fonction sni_row_on_dense_grid retourne la bonne ligne de
     matrice de transition pour un locus microsatellite donné."""
-    kmin = 0
-    kmax = 5
-
-    # test sur une position intermédiaire
-    position1 = 3
-    result1 = _sni_row_on_dense_grid(position1, kmin, kmax)
-    assert np.allclose(result1, np.array([0, 0, 0.5, 0, 0.5, 0]))
-
-    # test sur une position à l'extrémité
-    position2 = kmin
-    result2 = _sni_row_on_dense_grid(position2, kmin, kmax)
-    assert np.allclose(result2, np.array([0.5, 0.5, 0, 0, 0, 0]))
-
-    position3 = kmax
-    result3 = _sni_row_on_dense_grid(position3, kmin, kmax)
-    assert np.allclose(result3, np.array([0, 0, 0, 0, 0.5, 0.5]))
+    result = _sni_row_on_dense_grid(position, kmin=0, kmax=5)
+    assert np.allclose(result, np.array(expected))
 
 
 def _reference_gsm_matrix_numpy(m, hi, epsilon=1e-16, lo=0):
@@ -2488,7 +2317,7 @@ def _reference_gsm_matrix_numpy(m, hi, epsilon=1e-16, lo=0):
     return q
 
 
-@pytest.mark.parametrize("hi", [i for i in range(1, 30, 2)])
+@pytest.mark.parametrize("hi", range(1, 30, 2))
 @pytest.mark.parametrize("m", [1e-16, 0.01, 0.1, 0.38, 0.5, 0.62, 0.9, 0.99, 1 - 1e-16])
 def test_gsm_matrix_numpy_vs_oracle(hi, m):
     """Vérifie que la fonction gsm_matrix_numpy retourne la bonne matrice de
@@ -2662,15 +2491,15 @@ def test_build_transition_matrix_microsat_with_sni():
     assert np.allclose(matrix_without_sni, extracted_matrix_with_sni)
 
 
-def test_gsm_matrix_numpy():
+@pytest.mark.parametrize("hi", [1, 2, 3, 5, 10, 19, 38])
+def test_gsm_matrix_numpy(hi):
     """Vérifie que la fonction gsm_matrix_numpy retourne la bonne matrice de
     transition pour les loci microsatellites."""
     rng = np.random.default_rng(0)
-    for hi in (1, 2, 3, 5, 10, 19, 38):
-        for m in [*rng.uniform(1e-6, 1 - 1e-6, 20), 1e-16, 1 - 1e-16, 0.5]:
-            a = _gsm_matrix_numpy(m, hi)
-            b = msprime.TPM(p=1e-16, m=m, lo=0, hi=hi).transition_matrix
-            assert np.allclose(a, b, rtol=0, atol=1e-12), (hi, m)
+    for m in [*rng.uniform(1e-6, 1 - 1e-6, 20), 1e-16, 1 - 1e-16, 0.5]:
+        a = _gsm_matrix_numpy(m, hi)
+        b = msprime.TPM(p=1e-16, m=m, lo=0, hi=hi).transition_matrix
+        assert np.allclose(a, b, rtol=0, atol=1e-12), (hi, m)
 
 
 def test_build_transition_matrix_microsat():

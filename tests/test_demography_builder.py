@@ -35,6 +35,25 @@ from bridge.summary_statistics import (
 )
 from bridge.varnelog import add_varnelog
 
+_HUMAN_VALUES = {
+    "N1": 50000,
+    "N2": 50000,
+    "N3": 50000,
+    "N4": 50000,
+    "t1": 10,
+    "t2": 5000,
+    "d3": 30,
+    "Nbn3": 200,
+    "d4": 20,
+    "Nbn4": 300,
+    "N34": 60000,
+    "t3": 8000,
+    "d34": 25,
+    "Nbn34": 250,
+    "t4": 9000,
+    "Na": 40000,
+}
+
 
 # Tests pour _size_in_force
 def test_size_in_force():
@@ -105,32 +124,58 @@ def test_most_recent_time_samples_pop_seriel():
     assert _most_recent_time_samples_pop(scenario, values, 2) == 0.0
 
 
+# -----------------------------------------------
 # Tests pour build_demography
+# -----------------------------------------------
+
+
+def test_build_demography_scenario1(header_text):
+    """Vérifie que build_demography produit la bonne structure d'événements
+    pour le scénario 1 de human, avec des valeurs de paramètres fixées à la
+    main (pas de tirage aléatoire ici, pour isoler le test de la logique de
+    construction de la démographie)."""
+    scenarios = parse_header_scenarios(header_text)
+    scenario1 = next(s for s in scenarios if s.index == 1)
+
+    # Valeurs choisies à la main, cohérentes avec les contraintes
+    # (t4 > t3 > t2 > t2-d3, t2-d4 ; t3 > t3-d34)
+    values = _HUMAN_VALUES
+
+    demography = build_demography(scenario1, values)
+
+    # 4 populations créées
+    assert len(demography.populations) == 4
+    assert {p.name for p in demography.populations} == {"pop1", "pop2", "pop3", "pop4"}
+
+    # Les événements de fusion sont bien présents, avec les bons temps
+    splits = [
+        e
+        for e in demography.events
+        if isinstance(e, msprime.demography.PopulationSplit)
+    ]
+    assert len(splits) == 3
+
+    split_by_time = {s.time: s for s in splits}
+    assert (
+        split_by_time[10].derived == ["pop1"] and split_by_time[10].ancestral == "pop2"
+    )
+    assert (
+        split_by_time[5000].derived == ["pop4"]
+        and split_by_time[5000].ancestral == "pop3"
+    )
+    assert (
+        split_by_time[8000].derived == ["pop3"]
+        and split_by_time[8000].ancestral == "pop2"
+    )
+
+
 def test_build_demography_human_scenario2_admixture(header_text):
     """Vérifie que build_demography traduit un SplitEvent en événement msprime
     Admixture avec les bonnes populations et proportions (rate, 1-rate)."""
     scenarios = parse_header_scenarios(header_text)
     scenario2 = next(s for s in scenarios if s.index == 2)
 
-    values = {
-        "N1": 50000,
-        "N2": 50000,
-        "N3": 50000,
-        "N4": 50000,
-        "t1": 10,
-        "t2": 5000,
-        "d3": 30,
-        "Nbn3": 200,
-        "d4": 20,
-        "Nbn4": 300,
-        "N34": 60000,
-        "t3": 8000,
-        "d34": 25,
-        "Nbn34": 250,
-        "t4": 9000,
-        "Na": 40000,
-        "ra": 0.3,
-    }
+    values = _HUMAN_VALUES | {"ra": 0.3}
 
     demography = build_demography(scenario2, values)
 
@@ -154,23 +199,7 @@ def test_build_demography_human_scenario2_modified(header_text):
     scenarios = parse_header_scenarios(header_text_modified)
     scenario2 = next(s for s in scenarios if s.index == 2)
 
-    values = {
-        "N1": 50000,
-        "N2": 50000,
-        "N3": 50000,
-        "N4": 50000,
-        "t1": 10,
-        "t2": 5000,
-        "d3": 30,
-        "Nbn3": 200,
-        "d4": 20,
-        "Nbn4": 300,
-        "N34": 60000,
-        "t3": 8000,
-        "d34": 25,
-        "Nbn34": 250,
-        "t4": 9000,
-        "Na": 40000,
+    values = _HUMAN_VALUES | {
         "r1": 0.3,
         "r2": 0.2,
     }
@@ -190,7 +219,21 @@ def test_build_demography_human_scenario2_modified(header_text):
     assert admixture.proportions == pytest.approx([0.3, 0.2, 0.5])
 
 
-def test_build_demography_with_sum_proportions_greater_than_one(header_text):
+@pytest.mark.parametrize(
+    "r1,r2,match",
+    [
+        pytest.param(
+            0.3, 0.8, "La somme des taux d'admixture", id="sum_greater_than_one"
+        ),
+        pytest.param(
+            -0.3,
+            0.5,
+            "Un des taux d'admixture est négatif",
+            id="negative_admixture_rate",
+        ),
+    ],
+)
+def test_build_demography_with_wrong_admixture(header_text, r1, r2, match):
     header_text_modified = _check_replace_modification(
         header_text, "t1 split 1 4 2 ra", "t1 split 1 4 2 3 r1 r2"
     )
@@ -199,58 +242,11 @@ def test_build_demography_with_sum_proportions_greater_than_one(header_text):
 
     # Garde avec
 
-    values = {
-        "N1": 50000,
-        "N2": 50000,
-        "N3": 50000,
-        "N4": 50000,
-        "t1": 10,
-        "t2": 5000,
-        "d3": 30,
-        "Nbn3": 200,
-        "d4": 20,
-        "Nbn4": 300,
-        "N34": 60000,
-        "t3": 8000,
-        "d34": 25,
-        "Nbn34": 250,
-        "t4": 9000,
-        "Na": 40000,
-        "r1": 0.3,
-        "r2": 0.8,  # somme > 1
+    values = _HUMAN_VALUES | {
+        "r1": r1,
+        "r2": 2,  # somme > 1
     }
-    with pytest.raises(ValueError, match="La somme des taux d'admixture"):
-        build_demography(scenario2, values)
-
-
-def test_build_demography_with_negative_proportions(header_text):
-    header_text_modified = _check_replace_modification(
-        header_text, "t1 split 1 4 2 ra", "t1 split 1 4 2 3 r1 r2"
-    )
-    scenarios = parse_header_scenarios(header_text_modified)
-    scenario2 = next(s for s in scenarios if s.index == 2)
-
-    values = {
-        "N1": 50000,
-        "N2": 50000,
-        "N3": 50000,
-        "N4": 50000,
-        "t1": 10,
-        "t2": 5000,
-        "d3": 30,
-        "Nbn3": 200,
-        "d4": 20,
-        "Nbn4": 300,
-        "N34": 60000,
-        "t3": 8000,
-        "d34": 25,
-        "Nbn34": 250,
-        "t4": 9000,
-        "Na": 40000,
-        "r1": -0.3,  # négatif
-        "r2": 0.5,
-    }
-    with pytest.raises(ValueError, match="Un des taux d'admixture est négatif"):
+    with pytest.raises(ValueError, match=match):
         build_demography(scenario2, values)
 
 
@@ -263,23 +259,7 @@ def test_build_demography_with_three_ancestral_populations(header_text):
     scenarios = parse_header_scenarios(header_text_modified)
     scenario2 = next(s for s in scenarios if s.index == 2)
 
-    values = {
-        "N1": 50000,
-        "N2": 50000,
-        "N3": 50000,
-        "N4": 50000,
-        "t1": 10,
-        "t2": 5000,
-        "d3": 30,
-        "Nbn3": 200,
-        "d4": 20,
-        "Nbn4": 300,
-        "N34": 60000,
-        "t3": 8000,
-        "d34": 25,
-        "Nbn34": 250,
-        "t4": 9000,
-        "Na": 40000,
+    values = _HUMAN_VALUES | {
         "r1": 0.3,
         "r2": 0.2,
     }
@@ -319,35 +299,21 @@ def test_build_demography_with_three_ancestral_populations(header_text):
     assert p_value < 0.001
 
 
-def test_demography_builder_with_migration(header_text):
+@pytest.mark.parametrize("mig_event,reverse_rate", [("mig", 0), ("smig", 0.2)])
+def test_demography_builder_with_migration(header_text, mig_event, reverse_rate):
     header_text_modified = _check_replace_modification(
         header_text,
         "t1 split 1 4 2 ra",
-        "tm1 mig 1 4 r1\n tm2 mig 1 4 r2\n t1 split 1 4 2 ra",
+        f"tm1 {mig_event} 1 4 r1\n tm2 {mig_event} 1 4 r2\n t1 split 1 4 2 ra",
     )
 
     scenarios = parse_header_scenarios(header_text_modified)
     scenario2 = next(s for s in scenarios if s.index == 2)
 
-    values = {
-        "N1": 50000,
-        "N2": 50000,
-        "N3": 50000,
-        "N4": 50000,
-        "t1": 2000,
-        "t2": 5000,
+    values = _HUMAN_VALUES | {
+        "t1": 2000,  # sinon t1=10 pose souci
         "tm1": 50,
         "tm2": 1000,
-        "d3": 30,
-        "Nbn3": 200,
-        "d4": 20,
-        "Nbn4": 300,
-        "N34": 60000,
-        "t3": 8000,
-        "d34": 25,
-        "Nbn34": 250,
-        "t4": 9000,
-        "Na": 40000,
         "ra": 0.3,
         "r1": 0.2,
         "r2": 0.0,
@@ -355,7 +321,7 @@ def test_demography_builder_with_migration(header_text):
 
     demography = build_demography(scenario2, values)
     assert demography.debug().epochs[1].migration_matrix[0, 3] == 0.2
-    assert demography.debug().epochs[1].migration_matrix[3, 0] == 0.0
+    assert demography.debug().epochs[1].migration_matrix[3, 0] == reverse_rate
     assert demography.debug().epochs[2].migration_matrix[0, 3] == 0.0
 
 
@@ -392,86 +358,48 @@ def test_demography_builder_with_bottleneck():
     )
 
 
-def test_demography_builder_with_wrong_simple_bottleneck():
-    block = """
-    scenario 1 [0.16667] (4)
-    N1 N2
-    0 sample 1
-    0 sample 2
-    tbn bn 1 p
-    tibn ibn 2 s
-    t1 merge 1 2
-    """
-
-    values = {
-        "N1": 1000,
-        "N2": 1000,
-        "tbn": 10,
-        "p": -0.6,
-        "tibn": 20,
-        "s": 100,
-        "t1": 500,
-    }
-
-    scenario = parse_scenario_block(block)
-    with pytest.raises(ValueError, match="comprise entre 0 et 1 : -0.6."):
-        build_demography(scenario, values)
-
-    # Temps de départ du bottleneck à 0
-    block = """
-    scenario 1 [0.16667] (4)
-    N1 N2
-    0 sample 1
-    0 sample 2
-    tbn bn 1 p
-    tibn ibn 2 s
-    t1 merge 1 2
-    """
-
-    values = {
-        "N1": 1000,
-        "N2": 1000,
-        "tbn": 0,
-        "p": 0.6,
-        "tibn": 20,
-        "s": 100,
-        "t1": 500,
-    }
-
-    scenario = parse_scenario_block(block)
-    with pytest.raises(ValueError, match="Bottleneck silencieux et sans effet"):
-        build_demography(scenario, values)
-
-
-def test_demography_builder_with_wrong_instantaneous_bottleneck():
-    block = """
-    scenario 1 [0.16667] (4)
-    N1 N2
-    0 sample 1
-    0 sample 2
-    tbn bn 1 p
-    tibn ibn 2 s
-    t1 merge 1 2
-    """
-
-    values = {
-        "N1": 1000,
-        "N2": 1000,
-        "tbn": 10,
-        "p": 0.6,
-        "tibn": 20,
-        "s": -100,
-        "t1": 500,
-    }
-
-    scenario = parse_scenario_block(block)
-    with pytest.raises(ValueError, match="instantané doit être positive : -100"):
-        build_demography(scenario, values)
-
-
 @pytest.mark.parametrize(
-    "tL,mode", [(0, "harmonic"), (0, "exact"), (10, "harmonic"), (10, "exact")]
+    "override,match",
+    [
+        pytest.param(
+            {"p": -0.6}, "comprise entre 0 et 1 : -0.6.", id="bn_negative_proportion"
+        ),
+        pytest.param({"tbn": 0}, "Bottleneck silencieux et sans effet", id="bn_date_0"),
+        pytest.param(
+            {"s": -100},
+            "instantané doit être positive : -100",
+            id="ibn_negative_strength",
+        ),
+    ],
 )
+def test_demography_builder_with_wrong_bottleneck(override, match):
+    block = """
+    scenario 1 [0.16667] (4)
+    N1 N2
+    0 sample 1
+    0 sample 2
+    tbn bn 1 p
+    tibn ibn 2 s
+    t1 merge 1 2
+    """
+
+    values = {
+        "N1": 1000,
+        "N2": 1000,
+        "tbn": 10,
+        "p": 0.5,
+        "tibn": 20,
+        "s": 100,
+        "t1": 500,
+    }
+
+    scenario = parse_scenario_block(block)
+    with pytest.raises(ValueError, match=match):
+        build_demography(scenario, values | override)
+
+
+@pytest.mark.parametrize("tL", [0, 10])
+@pytest.mark.parametrize("mode", ["harmonic", "exact"])
 def test_demography_builder_with_varnelog(tL, mode):
     block = f"""
         scenario 1 [0.16667] (4)
@@ -584,7 +512,7 @@ def test_demography_builder_with_varne_on_other_pop(mode):
 
 
 @pytest.mark.parametrize("mode", ["harmonic", "exact"])
-def test_demography_builder_with_rescale(mode):
+def test_demography_builder_with_varnelog_rescale(mode):
     block = """
         scenario 1 [0.16667] (4)
         N1 N2 
@@ -636,41 +564,6 @@ def test_demography_builder_with_rescale(mode):
             )
 
 
-def test_demography_builder_with_symmetric_migration(header_text):
-    header_text_modified = _check_replace_modification(
-        header_text, "t1 split 1 4 2 ra", "tm1 smig 1 4 r1\n t1 split 1 4 2 ra"
-    )
-
-    scenarios = parse_header_scenarios(header_text_modified)
-    scenario2 = next(s for s in scenarios if s.index == 2)
-
-    values = {
-        "N1": 50000,
-        "N2": 50000,
-        "N3": 50000,
-        "N4": 50000,
-        "tm1": 5,
-        "t1": 10,
-        "t2": 5000,
-        "d3": 30,
-        "Nbn3": 200,
-        "d4": 20,
-        "Nbn4": 300,
-        "N34": 60000,
-        "t3": 8000,
-        "d34": 25,
-        "Nbn34": 250,
-        "t4": 9000,
-        "Na": 40000,
-        "ra": 0.1,
-        "r1": 0.3,
-    }
-
-    demography = build_demography(scenario2, values)
-    assert demography.debug().epochs[1].migration_matrix[0, 3] == 0.3
-    assert demography.debug().epochs[1].migration_matrix[3, 0] == 0.3
-
-
 def test_demography_builder_with_wrong_migration_rate(header_text):
     header_text_modified = _check_replace_modification(
         header_text, "t1 split 1 4 2 ra", "tm1 smig 1 4 r1\n t1 split 1 4 2 ra"
@@ -678,24 +571,8 @@ def test_demography_builder_with_wrong_migration_rate(header_text):
     scenarios = parse_header_scenarios(header_text_modified)
     scenario2 = next(s for s in scenarios if s.index == 2)
 
-    values = {
-        "N1": 50000,
-        "N2": 50000,
-        "N3": 50000,
-        "N4": 50000,
+    values = _HUMAN_VALUES | {
         "tm1": 5,
-        "t1": 10,
-        "t2": 5000,
-        "d3": 30,
-        "Nbn3": 200,
-        "d4": 20,
-        "Nbn4": 300,
-        "N34": 60000,
-        "t3": 8000,
-        "d34": 25,
-        "Nbn34": 250,
-        "t4": 9000,
-        "Na": 40000,
         "ra": 0.2,
         "r1": -0.3,
     }
@@ -706,36 +583,63 @@ def test_demography_builder_with_wrong_migration_rate(header_text):
         build_demography(scenario2, values)
 
 
-def test_get_parameter_names_used_by_scenario2(header_text):
-    """Vérifie que le taux d'admixture 'ra' est bien inclus dans les paramètres
-    référencés par un scénario qui contient un SplitEvent -- sinon il serait
-    exclu à tort des colonnes du reftable.bin pour ce scénario (même bug que
-    celui déjà corrigé pour t11..t44)."""
+# ---------------------------------------
+# Tests sur get_parameter_names_used
+# --------------------------------------
+@pytest.mark.parametrize(
+    "index,expected",
+    [
+        (
+            1,
+            {
+                "N1",
+                "N2",
+                "N3",
+                "N4",
+                "t1",
+                "t2",
+                "d3",
+                "Nbn3",
+                "d4",
+                "Nbn4",
+                "N34",
+                "t3",
+                "d34",
+                "Nbn34",
+                "t4",
+                "Na",
+            },
+        ),
+        (
+            2,
+            {
+                "N1",
+                "N2",
+                "N3",
+                "N4",
+                "t1",
+                "ra",
+                "t2",
+                "d3",
+                "Nbn3",
+                "d4",
+                "Nbn4",
+                "N34",
+                "t3",
+                "d34",
+                "Nbn34",
+                "t4",
+                "Na",
+            },
+        ),
+    ],
+)
+def test_get_parameter_names_used_by_scenario(header_text, index, expected):
+    """Vérifie que les scénarios 1 et 2 de human référencent bien exactement les 16 paramètres
+    attendus (21 priors déclarés au total dans header.txt"""
     scenarios = parse_header_scenarios(header_text)
-    scenario2 = next(s for s in scenarios if s.index == 2)
-
-    used_names = get_parameter_names_used_by_scenario(scenario2)
-
-    assert "ra" in used_names
-    expected = {
-        "N1",
-        "N2",
-        "N3",
-        "N4",
-        "t1",
-        "ra",
-        "t2",
-        "d3",
-        "Nbn3",
-        "d4",
-        "Nbn4",
-        "N34",
-        "t3",
-        "d34",
-        "Nbn34",
-        "t4",
-        "Na",
-    }
+    scenario = next(s for s in scenarios if s.index == index)
+    used_names = get_parameter_names_used_by_scenario(scenario)
     assert used_names == expected
 
 
@@ -755,7 +659,6 @@ def test_get_parameter_names_used_by_scenario_with_migration(header_text):
 
     used_names = get_parameter_names_used_by_scenario(scenario2)
 
-    assert "r1" in used_names
     expected = {
         "N1",
         "N2",
@@ -812,112 +715,37 @@ def test_get_parameter_used_by_scenario_with_varnelog():
     assert used_names == {"N1", "N2", "t1", "t2", "NF", "r"}
 
 
-def test_evaluate_expression():
+@pytest.mark.parametrize(
+    "expr,expected,match",
+    [
+        ("t1", 12.3, None),
+        ("0", 0.0, None),
+        ("t2-d3", 4881.0 - 35.0, None),
+        ("t2+d3", 4881.0 + 35.0, None),
+        ("inconnu", None, "Expression 'inconnu' non évaluable"),
+    ],
+)
+def test_evaluate_expression(expr, expected, match):
     values = {"t1": 12.3, "t2": 4881.0, "d3": 35.0}
-
-    assert evaluate_expression("t1", values) == 12.3
-    assert evaluate_expression("0", values) == 0.0
-    assert evaluate_expression("t2-d3", values) == 4881.0 - 35.0
-    assert evaluate_expression("t2+d3", values) == 4881.0 + 35.0
-
-    with pytest.raises(ValueError):
-        evaluate_expression("inconnu", values)
+    if match is None:
+        assert evaluate_expression(expr, values) == expected
+    else:
+        with pytest.raises(ValueError, match=match):
+            evaluate_expression("inconnu", values)
 
 
-def test_build_demography_scenario1(header_text):
-    """Vérifie que build_demography produit la bonne structure d'événements
-    pour le scénario 1 de human, avec des valeurs de paramètres fixées à la
-    main (pas de tirage aléatoire ici, pour isoler le test de la logique de
-    construction de la démographie)."""
-    scenarios = parse_header_scenarios(header_text)
-    scenario1 = next(s for s in scenarios if s.index == 1)
-
-    # Valeurs choisies à la main, cohérentes avec les contraintes
-    # (t4 > t3 > t2 > t2-d3, t2-d4 ; t3 > t3-d34)
-    values = {
-        "N1": 50000,
-        "N2": 50000,
-        "N3": 50000,
-        "N4": 50000,
-        "t1": 10,
-        "t2": 5000,
-        "d3": 30,
-        "Nbn3": 200,
-        "d4": 20,
-        "Nbn4": 300,
-        "N34": 60000,
-        "t3": 8000,
-        "d34": 25,
-        "Nbn34": 250,
-        "t4": 9000,
-        "Na": 40000,
-    }
-
-    demography = build_demography(scenario1, values)
-
-    # 4 populations créées
-    assert len(demography.populations) == 4
-    assert {p.name for p in demography.populations} == {"pop1", "pop2", "pop3", "pop4"}
-
-    # Les événements de fusion sont bien présents, avec les bons temps
-    splits = [
-        e
-        for e in demography.events
-        if isinstance(e, msprime.demography.PopulationSplit)
-    ]
-    assert len(splits) == 3
-
-    split_by_time = {s.time: s for s in splits}
-    assert (
-        split_by_time[10].derived == ["pop1"] and split_by_time[10].ancestral == "pop2"
-    )
-    assert (
-        split_by_time[5000].derived == ["pop4"]
-        and split_by_time[5000].ancestral == "pop3"
-    )
-    assert (
-        split_by_time[8000].derived == ["pop3"]
-        and split_by_time[8000].ancestral == "pop2"
-    )
-
-
-def test_extract_referenced_names():
+@pytest.mark.parametrize(
+    "expr,expected",
+    [("t1", {"t1"}), ("0", set()), ("t2-d3", {"t2", "d3"}), ("t2+d3", {"t2", "d3"})],
+)
+def test_extract_referenced_names(expr, expected):
     """Vérifie l'extraction de noms sur des cas simples."""
-    assert extract_referenced_names("t1") == {"t1"}
-    assert extract_referenced_names("0") == set()
-    assert extract_referenced_names("t2-d3") == {"t2", "d3"}
-    assert extract_referenced_names("t2+d3") == {"t2", "d3"}
+    assert extract_referenced_names(expr) == expected
 
 
-def test_get_parameter_names_used_by_scenario1(header_text):
-    """Vérifie que le scénario 1 référence bien exactement les 16 paramètres
-    attendus (21 priors déclarés au total dans header.txt, moins
-    ra/t11/t22/t33/t44 qui appartiennent aux scénarios 2-6)."""
-    scenarios = parse_header_scenarios(header_text)
-    scenario1 = next(s for s in scenarios if s.index == 1)
-
-    used_names = get_parameter_names_used_by_scenario(scenario1)
-
-    expected = {
-        "N1",
-        "N2",
-        "N3",
-        "N4",
-        "t1",
-        "t2",
-        "d3",
-        "Nbn3",
-        "d4",
-        "Nbn4",
-        "N34",
-        "t3",
-        "d34",
-        "Nbn34",
-        "t4",
-        "Na",
-    }
-    assert used_names == expected
-    assert len(used_names) == 16
+# ----------------------------------
+# Tests sur rescale_demography
+# ----------------------------------
 
 
 def test_rescale_demography(header_text):
@@ -926,24 +754,7 @@ def test_rescale_demography(header_text):
     scenarios = parse_header_scenarios(header_text)
     scenario1 = next(s for s in scenarios if s.index == 1)
 
-    values = {
-        "N1": 50000,
-        "N2": 50000,
-        "N3": 50000,
-        "N4": 50000,
-        "t1": 10,
-        "t2": 5000,
-        "d3": 30,
-        "Nbn3": 200,
-        "d4": 20,
-        "Nbn4": 300,
-        "N34": 60000,
-        "t3": 8000,
-        "d34": 25,
-        "Nbn34": 250,
-        "t4": 9000,
-        "Na": 40000,
-    }
+    values = _HUMAN_VALUES | {}
 
     # Vérifie que les tailles de population sont bien mises à l'échelle
     demography = build_demography(scenario1, values)
@@ -971,49 +782,30 @@ def test_rescale_demography(header_text):
     assert demography.populations[0].initial_size == 50000
 
 
-def test_rescale_demography_with_migration(header_text):
-    for text in ["mig", "smig"]:
-        header_text_modified = _check_replace_modification(
-            header_text, "t1 split 1 4 2 ra", f"tm1 {text} 1 4 r1\n t1 split 1 4 2 ra"
-        )
-
-        scenarios = parse_header_scenarios(header_text_modified)
-        scenario2 = next(s for s in scenarios if s.index == 2)
-
-        values = {
-            "N1": 1000,
-            "N2": 1000,
-            "N3": 1000,
-            "N4": 1000,
-            "tm1": 5,
-            "t1": 10,
-            "t2": 5000,
-            "d3": 30,
-            "Nbn3": 200,
-            "d4": 20,
-            "Nbn4": 300,
-            "N34": 60000,
-            "t3": 8000,
-            "d34": 25,
-            "Nbn34": 250,
-            "t4": 9000,
-            "Na": 40000,
-            "ra": 0.1,
-            "r1": 0.3,
-        }
-        factor = 0.4
-        demography = build_demography(scenario2, values)
-        demography_rescaled = rescale_demography(demography, factor=factor)
-        for epoch, epoch_rescaled in zip(
-            demography.debug().epochs, demography_rescaled.debug().epochs, strict=True
-        ):
-            assert np.array_equal(
-                epoch.migration_matrix, epoch_rescaled.migration_matrix
-            )
-        for pop, pop_rescaled in zip(
-            demography.populations, demography_rescaled.populations, strict=True
-        ):
-            assert pop.initial_size * factor == pop_rescaled.initial_size
+@pytest.mark.parametrize("mig_event", ["mig", "smig"])
+def test_rescale_demography_with_migration(header_text, mig_event):
+    header_text_modified = _check_replace_modification(
+        header_text, "t1 split 1 4 2 ra", f"tm1 {mig_event} 1 4 r1\n t1 split 1 4 2 ra"
+    )
+    scenarios = parse_header_scenarios(header_text_modified)
+    scenario2 = next(s for s in scenarios if s.index == 2)
+    values = _HUMAN_VALUES | {
+        "tm1": 5,
+        "t1": 10,  #: le split (t1) doit suivre la migration (tm1, tm2)
+        "ra": 0.1,
+        "r1": 0.3,
+    }
+    factor = 0.4
+    demography = build_demography(scenario2, values)
+    demography_rescaled = rescale_demography(demography, factor=factor)
+    for epoch, epoch_rescaled in zip(
+        demography.debug().epochs, demography_rescaled.debug().epochs, strict=True
+    ):
+        assert np.array_equal(epoch.migration_matrix, epoch_rescaled.migration_matrix)
+    for pop, pop_rescaled in zip(
+        demography.populations, demography_rescaled.populations, strict=True
+    ):
+        assert pop.initial_size * factor == pop_rescaled.initial_size
 
 
 def test_rescale_demography_with_bottleneck():
@@ -1095,6 +887,7 @@ def _fraction_coalesced_at_bottleneck(block, values, ploidy, factor, time, seed)
     return int(at_bottleneck.sum()), n_replicates
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("locus_type, ploidy, factor", _LOCUS_CASES)
 def test_simple_bottleneck_effect_is_not_rescaled(locus_type, ploidy, factor):
     """La date et la proportion d'un `bn` ne sont jamais rescalées, quel que soit le
@@ -1337,6 +1130,7 @@ def test_migration_epochs_effect(keyword, N1, N2, locus_type, ploidy, factor):
             )
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(
     "keyword, N1, N2,sym", [("smig", 1000, 1000, True), ("mig", 1000, 3000, False)]
 )
@@ -1394,6 +1188,7 @@ def test_migration_effect_on_VAR_DM2(keyword, N1, N2, sym):
         )
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("keyword", ["smig", "mig"])
 def test_migration_effect_on_FST(keyword):
     """
@@ -1452,6 +1247,7 @@ def test_migration_effect_on_FST(keyword):
 # Tests d'effet des bottlenecks
 
 
+@pytest.mark.slow
 def test_bottleneck_effect_on_NAL_HET():
     """Un `ibn` récent fait chuter NAL plus que HET (catégorie B, sens seulement).
 

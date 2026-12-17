@@ -75,73 +75,55 @@ def test_parse_priors_with_dirichlet_three_parameters(header_text):
     assert dirichlet_priors.max == 0.95
 
 
-def test_parse_priors_with_invalid_dirichlet(header_text):
-
-    # Borne min
-    header_text_invalid1 = header_text.replace(
-        "ra A UN[0.05,0.95,0.0,0.0]", "ra A DI[0.6,0.95,0.0,0.0]"
-    )
-    with pytest.raises(ValueError, match="Domaine vide ou réduit à un point"):
-        parse_priors(header_text_invalid1)
-
-    header_text_invalid1_bis = header_text.replace(
-        "ra A UN[0.05,0.95,0.0,0.0]", "ra A DI[0.5,0.95,0.0,0.0]"
-    )
-    with pytest.raises(ValueError, match="Domaine vide ou réduit à un point"):
-        parse_priors(header_text_invalid1_bis)
-
-    # borne max
-    header_text_invalid2 = header_text.replace(
-        "ra A UN[0.05,0.95,0.0,0.0]", "ra A DI[0.05,0.25,0.0,0.0]"
-    )
-    with pytest.raises(
-        ValueError, match="Les parts ne peuvent sommer à 1 avec la borne max"
-    ):
-        parse_priors(header_text_invalid2)
-
-    header_text_invalid2_bis = header_text.replace(
-        "ra A UN[0.05,0.95,0.0,0.0]", "ra A DI[0.05,0.5,0.0,0.0]"
-    )
-    with pytest.raises(
-        ValueError, match="Les parts ne peuvent sommer à 1 avec la borne max"
-    ):
-        parse_priors(header_text_invalid2_bis)
-
-    # min=max
-    header_text_invalid2_ter = header_text.replace(
-        "ra A UN[0.05,0.95,0.0,0.0]", "ra A DI[0.5,0.5,0.0,0.0]"
-    )
-    with pytest.raises(ValueError, match="Domaine vide ou réduit à un point avec"):
-        parse_priors(header_text_invalid2_ter)
-
-    # Mauvais type
-    header_text_invalid3 = header_text.replace(
-        "ra A UN[0.05,0.95,0.0,0.0]", "ra T DI[0.05,0.25,0.0,0.0]"
-    )
-    with pytest.raises(ValueError, match="Le prior DI ne supporte"):
-        parse_priors(header_text_invalid3)
-
-    # Prior Dirichlet avec deux fois le même nom
-    header_text_invalid4 = header_text.replace(
-        "ra A UN[0.05,0.95,0.0,0.0]", "ra,ra A DI[0.05,0.95,0.0,0.0]"
-    )
-    with pytest.raises(
-        ValueError,
-        match="Un même nom apparaît plusieurs fois dans",
-    ):
-        parse_priors(header_text_invalid4)
-
-    # header_text = header_text.replace("t1 split 1 4 2 ra", "t1 split 1 4 2 3 ra rb")
-    line_index = header_text.find("ra A UN[0.05,0.95,0.0,0.0]")
-    header_text_invalid5 = (
-        header_text[:line_index]
-        + "ra,rb A DI[0.05,0.95,0.0,0.0] \n"
-        + header_text[line_index:]
-    )
-    with pytest.raises(
-        ValueError, match="Les noms de priors classiques et de Dirichlet DI"
-    ):
-        parse_priors(header_text_invalid5)
+@pytest.mark.parametrize(
+    "new,match",
+    [
+        pytest.param(
+            "ra A DI[0.6,0.95,0.0,0.0]",
+            "Domaine vide ou réduit à un point",
+            id="borne_min",
+        ),
+        pytest.param(
+            "ra A DI[0.5,0.95,0.0,0.0]",
+            "Domaine vide ou réduit à un point",
+            id="borne_min_bis",
+        ),
+        pytest.param(
+            "ra A DI[0.05,0.25,0.0,0.0]",
+            "Les parts ne peuvent sommer à 1 avec la borne max",
+            id="borne_max",
+        ),
+        pytest.param(
+            "ra A DI[0.05,0.5,0.0,0.0]",
+            "Les parts ne peuvent sommer à 1 avec la borne max",
+            id="borne_max_bis",
+        ),
+        pytest.param(
+            "ra A DI[0.5,0.5,0.0,0.0]",
+            "Domaine vide ou réduit à un point avec",
+            id="min=max",
+        ),
+        pytest.param(
+            "ra T DI[0.05,0.25,0.0,0.0]", "Le prior DI ne supporte", id="wrong_type"
+        ),
+        pytest.param(
+            "ra,ra A DI[0.05,0.95,0.0,0.0]",
+            "Un même nom apparaît plusieurs fois dans",
+            id="same_name",
+        ),
+        pytest.param(
+            "ra,rb A DI[0.05,0.95,0.0,0.0]\nra A UN[0.05,0.95,0.0,0.0]",
+            "Les noms de priors classiques et de Dirichlet DI",
+            id="name_both_classic_and_dirichlet",
+        ),
+    ],
+)
+def test_parse_priors_with_invalid_dirichlet(header_text, old, new, match):
+    old = "ra A UN[0.05,0.95,0.0,0.0]"
+    new_header = header_text.replace(old, new)
+    assert new_header != header_text
+    with pytest.raises(ValueError, match=match):
+        parse_priors(new_header)
 
 
 def test_parse_priors_no_draw_until(header_text_te1):
@@ -196,31 +178,35 @@ def test_parse_group_priors(header_text_te2):
     assert group_priors["G3"][-1].model is True
 
 
-def test_parse_group_priors_model_error(header_text_te2):
+@pytest.mark.parametrize(
+    "old,new,match",
+    [
+        pytest.param(
+            "MODEL", "MODLE", "Ligne de modèle de la section", id="wrong_model_name"
+        ),
+        pytest.param(
+            "MODEL K2P 10 2.00",
+            "MODEL",
+            "Ligne de modèle de la section group priors",
+            id="no_model_params",
+        ),
+        pytest.param("MODEL K2P 10 2.00", "MODEL K2P 10", "malformée", id="miss_param"),
+        pytest.param(
+            "MODEL K2P 10 2.00", "MODEL K2P x 2.00", "malformée", id="param_invalid"
+        ),
+    ],
+)
+def test_parse_group_priors_model_error(header_text_te2, old, new, match):
     """Vérifie que parse_group_priors lève une exception si un paramètre de
     modèle est présent mais que son nom n'est pas indiqué."""
     # On modifie le header pour supprimer le nom du modèle
-    header_text_modified = header_text_te2.replace("MODEL", "MODLE")
-    with pytest.raises(ValueError, match="Ligne de modèle de la section"):
-        parse_group_priors(header_text_modified)
+    new_header = header_text_te2.replace(old, new)
+    assert new_header != header_text_te2
+    with pytest.raises(ValueError, match=match):
+        parse_group_priors(new_header)
 
-    header_text_modified2 = header_text_te2.replace("MODEL K2P 10 2.00", "MODEL")
-    assert header_text_modified2 != header_text_te2
-    with pytest.raises(ValueError, match="Ligne de modèle de la section group priors"):
-        parse_group_priors(header_text_modified2)
 
-    header_text_modified2 = header_text_te2.replace("MODEL K2P 10 2.00", "MODEL K2P 10")
-    assert header_text_modified2 != header_text_te2
-    with pytest.raises(ValueError, match="malformée"):
-        parse_group_priors(header_text_modified2)
-
-    header_text_modified3 = header_text_te2.replace(
-        "MODEL K2P 10 2.00", "MODEL K2P x 2.00"
-    )
-    assert header_text_modified3 != header_text_te2
-    with pytest.raises(ValueError, match="malformée"):
-        parse_group_priors(header_text_modified3)
-
+def test_parse_group_priors_model_before_prior(header_text_te2):
     # on place "MODEL" avant les priors de groupe, ce qui est incorrect
     lines = header_text_te2.splitlines()
     i_group = lines.index("group G2 [S]")
@@ -237,43 +223,28 @@ def test_parse_group_priors_model_error(header_text_te2):
         parse_group_priors(header_model_first)
 
 
-def test_is_constant_prior():
+@pytest.mark.parametrize(
+    "max_value,result",
+    [
+        pytest.param(1000, False, id="normal_case"),
+        pytest.param(100, True, id="min=max"),
+        pytest.param(100.0001, True, id="limite_case"),
+        pytest.param(100.1, False, id="limite_case_inverse"),
+        pytest.param(0, False, id="max_null"),
+    ],
+)
+def test_is_constant_prior(max_value, result):
     """Vérifie la règle de filtrage des priors quasi-constants."""
-    # Cas normal : large intervalle, jamais constant
     normal_prior = Prior(
         name="N1",
         category="N",
         law="UN",
-        min=1000.0,
-        max=100000.0,
+        min=100,
+        max=max_value,
         mean=0.0,
         sdshape=0.0,
     )
-    assert is_constant_prior(normal_prior) is False
-
-    # Cas dégénéré : min == max, clairement constant
-    constant_prior = Prior(
-        name="X", category="N", law="UN", min=100.0, max=100.0, mean=0.0, sdshape=0.0
-    )
-    assert is_constant_prior(constant_prior) is True
-
-    # Cas limite : différence infime, sous le seuil
-    near_constant_prior = Prior(
-        name="Y",
-        category="N",
-        law="UN",
-        min=100.0,
-        max=100.00001,
-        mean=0.0,
-        sdshape=0.0,
-    )
-    assert is_constant_prior(near_constant_prior) is True
-
-    # Cas limite inverse : différence juste au-dessus du seuil
-    barely_variable_prior = Prior(
-        name="Z", category="N", law="UN", min=100.0, max=100.1, mean=0.0, sdshape=0.0
-    )
-    assert is_constant_prior(barely_variable_prior) is False
+    assert is_constant_prior(normal_prior) is result
 
 
 def test_get_parameter_used_by_model(header_text_te2):

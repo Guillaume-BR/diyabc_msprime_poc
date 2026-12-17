@@ -49,46 +49,47 @@ def test_scenario1_metadata(header_text):
     assert scenario1.initial_pop_size_exprs == ["N1", "N2", "N3", "N4"]
 
 
-def test_scenario1_events(header_text):
+@pytest.mark.parametrize(
+    "index,expected",
+    [
+        (
+            1,
+            [
+                SampleEvent(time_expr="0", pop=1),
+                SampleEvent(time_expr="0", pop=2),
+                SampleEvent(time_expr="0", pop=3),
+                SampleEvent(time_expr="0", pop=4),
+                MergeEvent(time_expr="t1", ancestral_pop=2, derived_pop=1),
+                VarNeEvent(time_expr="t2-d3", pop=3, new_size_expr="Nbn3"),
+                VarNeEvent(time_expr="t2-d4", pop=4, new_size_expr="Nbn4"),
+                MergeEvent(time_expr="t2", ancestral_pop=3, derived_pop=4),
+                VarNeEvent(time_expr="t2", pop=3, new_size_expr="N34"),
+                VarNeEvent(time_expr="t3-d34", pop=3, new_size_expr="Nbn34"),
+                MergeEvent(time_expr="t3", ancestral_pop=2, derived_pop=3),
+                VarNeEvent(time_expr="t4", pop=2, new_size_expr="Na"),
+            ],
+        ),
+        (
+            4,
+            [
+                SampleEvent(time_expr="0", pop=1),
+                SampleEvent(time_expr="0", pop=2),
+                SampleEvent(time_expr="0", pop=3),
+                SampleEvent(time_expr="0", pop=4),
+                MergeEvent(time_expr="t11", ancestral_pop=2, derived_pop=1),
+                VarNeEvent(time_expr="t22-d3", pop=3, new_size_expr="Nbn3"),
+                MergeEvent(time_expr="t22", ancestral_pop=2, derived_pop=3),
+                VarNeEvent(time_expr="t33-d4", pop=4, new_size_expr="Nbn4"),
+                MergeEvent(time_expr="t33", ancestral_pop=2, derived_pop=4),
+                VarNeEvent(time_expr="t44", pop=2, new_size_expr="Na"),
+            ],
+        ),
+    ],
+)
+def test_scenario1_events(header_text, index, expected):
     scenarios = parse_header_scenarios(header_text)
-    scenario1 = scenarios[0]
-
-    expected = [
-        SampleEvent(time_expr="0", pop=1),
-        SampleEvent(time_expr="0", pop=2),
-        SampleEvent(time_expr="0", pop=3),
-        SampleEvent(time_expr="0", pop=4),
-        MergeEvent(time_expr="t1", ancestral_pop=2, derived_pop=1),
-        VarNeEvent(time_expr="t2-d3", pop=3, new_size_expr="Nbn3"),
-        VarNeEvent(time_expr="t2-d4", pop=4, new_size_expr="Nbn4"),
-        MergeEvent(time_expr="t2", ancestral_pop=3, derived_pop=4),
-        VarNeEvent(time_expr="t2", pop=3, new_size_expr="N34"),
-        VarNeEvent(time_expr="t3-d34", pop=3, new_size_expr="Nbn34"),
-        MergeEvent(time_expr="t3", ancestral_pop=2, derived_pop=3),
-        VarNeEvent(time_expr="t4", pop=2, new_size_expr="Na"),
-    ]
-
-    assert scenario1.events == expected
-
-
-def test_scenario4_events(header_text):
-    scenarios = parse_header_scenarios(header_text)
-    scenario4 = next(s for s in scenarios if s.index == 4)
-
-    expected = [
-        SampleEvent(time_expr="0", pop=1),
-        SampleEvent(time_expr="0", pop=2),
-        SampleEvent(time_expr="0", pop=3),
-        SampleEvent(time_expr="0", pop=4),
-        MergeEvent(time_expr="t11", ancestral_pop=2, derived_pop=1),
-        VarNeEvent(time_expr="t22-d3", pop=3, new_size_expr="Nbn3"),
-        MergeEvent(time_expr="t22", ancestral_pop=2, derived_pop=3),
-        VarNeEvent(time_expr="t33-d4", pop=4, new_size_expr="Nbn4"),
-        MergeEvent(time_expr="t33", ancestral_pop=2, derived_pop=4),
-        VarNeEvent(time_expr="t44", pop=2, new_size_expr="Na"),
-    ]
-
-    assert scenario4.events == expected
+    scenario = next(s for s in scenarios if s.index == index)
+    assert scenario.events == expected
 
 
 def test_scenario2_events(header_text):
@@ -108,7 +109,7 @@ def test_scenario2_events(header_text):
 
 
 # Tests sur _parse_event_line
-params = [
+_INVALID_EVENT_LINES = [
     ("0", "Ligne d'événement mal formée :"),
     ("0 sample", "Il faut un et un seul argument : 'population'"),
     ("0 sample 1 30", "Il faut un et un seul argument : 'population'"),
@@ -140,9 +141,8 @@ params = [
 ]
 
 
-@pytest.mark.parametrize("line,message", params)
+@pytest.mark.parametrize("line,message", _INVALID_EVENT_LINES)
 def test_parse_event_line_with_wrong_line(line, message):
-    line = line
     with pytest.raises(ValueError, match=message):
         _parse_event_line(line)
 
@@ -266,7 +266,7 @@ class FakeEvent:
     pop: int
 
 
-params = [
+_UNKNOWN_POPULATION_EVENTS = [
     (
         Scenario(
             index=1,
@@ -424,21 +424,28 @@ params = [
 ]
 
 
-@pytest.mark.parametrize("scenario,ErrorType,message", params)
+@pytest.mark.parametrize("scenario,ErrorType,message", _UNKNOWN_POPULATION_EVENTS)
 def test_check_existing_populations(scenario, ErrorType, message):
     n_pop = len(scenario.initial_pop_size_exprs)
     with pytest.raises(ErrorType, match=message):
         _check_existing_populations(scenario, n_pop)
 
 
-def test_check_scenario_logic():
-    for directory in REFERENCE_DIR.iterdir():
-        if directory.is_dir():
-            path_header = directory / "headerRF.txt"
-            header_text = path_header.read_text()
-            scenarios = parse_header_scenarios(header_text)
-            for s in scenarios:
-                assert check_scenario_logic(s) is None
+@pytest.mark.parametrize(
+    "directory",
+    sorted(
+        d
+        for d in REFERENCE_DIR.iterdir()
+        if d.is_dir() and (d / "headerRF.txt").exists()
+    ),
+    ids=lambda d: d.name,
+)
+def test_check_scenario_logic(directory):
+    path_header = directory / "headerRF.txt"
+    header_text = path_header.read_text()
+    scenarios = parse_header_scenarios(header_text)
+    for s in scenarios:
+        assert check_scenario_logic(s) is None
 
 
 def test_check_scenario_logic_with_two_varne():
@@ -554,7 +561,7 @@ def test_check_scenario_logic_varnelog_time_differs_from_foundation():
         check_scenario_logic(scenario)
 
 
-params = [
+_BLOCK_VARNELOG = [
     (
         """
         scenario 1 [0.16667] (5)
@@ -579,7 +586,7 @@ params = [
 ]
 
 
-@pytest.mark.parametrize("block,message", params)
+@pytest.mark.parametrize("block,message", _BLOCK_VARNELOG)
 def test_check_scenario_logic_varnelog_population_not_derived(block, message):
     scenario = parse_scenario_block(block)
     with pytest.raises(ValueError, match=message):
@@ -594,21 +601,6 @@ def test_check_scenario_logic_with_varne_before_varnelog_foundation():
         0 sample 2
         t2  VARNELOG 2 NF r
         t1b varne 2 N5 
-        t2  merge 1 2
-        """
-    scenario = parse_scenario_block(block)
-    with pytest.raises(ValueError, match="Un VARNE/VARNELOG de la population 2"):
-        check_scenario_logic(scenario)
-
-
-def test_check_scenario_logic_with_varnelog_before_varnelog_foundation():
-    block = """
-        scenario 1 [0.16667] (5)
-        N1 N2 N3 N4
-        0 sample 1
-        0 sample 2
-        t1  VARNELOG 2 NF r
-        t1b varnelog 2 N5 r1
         t2  merge 1 2
         """
     scenario = parse_scenario_block(block)

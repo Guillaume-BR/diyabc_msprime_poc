@@ -64,46 +64,34 @@ def test_compute_horizon_Dstar():
 # Tests concernant _check_varnelog_parameters
 
 
-def test_check_varnelog_parameters():
-    # Test ok
-    NF = 10
-    NS = 10
-    r = 0.2
-    assert _check_varnelog_parameters(NF, NS, r) is None
-
-    # r < 0
-    NF = 10
-    NS = 10
-    r = -0.2
-    with pytest.raises(ValueError, match="Le taux de croissance"):
-        _check_varnelog_parameters(NF, NS, r)
-
-    # NF < 1
-    NF = 0
-    NS = 10
-    r = 0.2
-    with pytest.raises(ValueError, match="La taille des populations"):
-        _check_varnelog_parameters(NF, NS, r)
-
-    # NS < 1
-    NF = 10
-    NS = -10
-    r = 0.2
-    with pytest.raises(ValueError, match="La taille des populations"):
-        _check_varnelog_parameters(NF, NS, r)
+@pytest.mark.parametrize(
+    "NF,NS,r,match",
+    [
+        pytest.param(10, 10, 0.2, None, id="test_ok"),
+        pytest.param(10, 10, -0.2, "Le taux de croissance", id="r<0"),
+        pytest.param(0, 10, 0.2, "La taille des populations", id="NF<1"),
+        pytest.param(10, -10, 0.2, "La taille des populations", id="NS<1"),
+    ],
+)
+def test_check_varnelog_parameters(NF, NS, r, match):
+    if match is None:
+        assert _check_varnelog_parameters(NF, NS, r) is None
+    else:
+        with pytest.raises(ValueError, match=match):
+            _check_varnelog_parameters(NF, NS, r)
 
 
 # Tests concernant varnelog_segments
 
 varnelog_parameters = [
-    (0, 60, 70, 20, 5000, 0.2, 20),  #'normal'
-    (0, 60, 70, 20, 5000, 0.01, 20),  # little r
-    (0, 60, 70, 20, 5000, 10, 20),  # huge r
-    (0, 60, 60, 20, 5000, 0.2, 20),  # t1=tF
-    (0, 40, 50, 20, 5000, 0.2, 20),  # t1<tF
-    (0, 60, 70, 20000, 5000, 0.2, 20),  # NF > NS
-    (0, 60, 70, 5000, 5000, 0.2, 20),  # NF = NS
-    (0, 60, 60, 20000, 5000, 0.2, 20),  # t1=tF et NF>NS
+    pytest.param(0, 60, 70, 20, 5000, 0.2, 20, id="normal"),
+    pytest.param(0, 60, 70, 20, 5000, 0.01, 20, id="little_r"),
+    pytest.param(0, 60, 70, 20, 5000, 10, 20, id="huge_r"),
+    pytest.param(0, 60, 60, 20, 5000, 0.2, 20, id="t1=tF"),
+    pytest.param(0, 40, 50, 20, 5000, 0.2, 20, id="t1<tF"),
+    pytest.param(0, 60, 70, 20000, 5000, 0.2, 20, id="NF > NS"),
+    pytest.param(0, 60, 70, 5000, 5000, 0.2, 20, id="NF = NS"),
+    pytest.param(0, 60, 60, 20000, 5000, 0.2, 20, id="t1=tF et NF>NS"),
 ]
 
 
@@ -268,24 +256,22 @@ def test_add_varnelog_after_tF():
             assert pop2.start_size == pop2.end_size
 
 
-def test_add_varnelog_with_positive_tL():
+@pytest.mark.parametrize("mode", ["exact", "harmonic"])
+def test_add_varnelog_with_positive_tL(mode):
     tL = 10
     tF = 50
     NF = 20
     NS = 5000
     r = 0.2
-    for mode in ["exact", "harmonic"]:
-        demography = _build_demography(tL=tL, tF=tF, NF=NF, NS=NS, r=r, mode=mode)
-        epochs = demography.debug().epochs
-        epochs_before_tL = [epoch for epoch in epochs if epoch.start_time < tL]
-
-        for epoch in epochs_before_tL:
-            pop1 = epoch.populations[demography["pop1"].id]
-            assert pop1.start_size == NS
-
-        for epoch in epochs:
-            pop2 = epoch.populations[demography["pop2"].id]
-            assert pop2.start_size == pop2.end_size
+    demography = _build_demography(tL=tL, tF=tF, NF=NF, NS=NS, r=r, mode=mode)
+    epochs = demography.debug().epochs
+    epochs_before_tL = [epoch for epoch in epochs if epoch.start_time < tL]
+    for epoch in epochs_before_tL:
+        pop1 = epoch.populations[demography["pop1"].id]
+        assert pop1.start_size == NS
+    for epoch in epochs:
+        pop2 = epoch.populations[demography["pop2"].id]
+        assert pop2.start_size == pop2.end_size
 
 
 def test_add_varnelog_exact_long_horizon():
@@ -335,28 +321,11 @@ def _fraction_colaesced_with_varnelog(tL, tF, NF, NS, r, mode, ploidy, seed, fac
     return len(before_foundation), n_replicates
 
 
-params = [
-    (0, "exact", 2, 1),
-    (0, "harmonic", 2, 1),
-    (10, "exact", 2, 1),
-    (10, "harmonic", 2, 1),
-    (0, "exact", 1, 1),
-    (0, "harmonic", 1, 1),
-    (10, "exact", 1, 1),
-    (10, "harmonic", 1, 1),
-    (0, "exact", 2, 0.5),
-    (0, "harmonic", 2, 0.5),
-    (10, "exact", 2, 0.5),
-    (10, "harmonic", 2, 0.5),
-    (0, "exact", 1, 0.5),
-    (0, "harmonic", 1, 0.5),
-    (10, "exact", 1, 0.5),
-    (10, "harmonic", 1, 0.5),
-]
-
-
 @pytest.mark.slow
-@pytest.mark.parametrize("tL,mode,ploidy,factor", params)
+@pytest.mark.parametrize("tL", [0, 10])
+@pytest.mark.parametrize("mode", ["exact", "harmonic"])
+@pytest.mark.parametrize("ploidy", [1, 2])
+@pytest.mark.parametrize("factor", [1, 0.5])
 def test_varnelog_effect(tL, mode, ploidy, factor):
     tF = 100
     NF = 20
@@ -378,17 +347,16 @@ def test_varnelog_effect(tL, mode, ploidy, factor):
     )
 
 
-def test_add_varnelog_with_null_growth_rate():
+@pytest.mark.parametrize(
+    "r,mode,match",
+    [
+        pytest.param(0, "harmonic", "Le taux de croissance r=0", id="null_growth_rate"),
+        pytest.param(0.2, "coucou", "mode = 'harmonic' ou 'exact'", id="wrong_mode"),
+    ],
+)
+def test_add_varnelog_wrong(r, mode, match):
     demography = msprime.Demography()
-    with pytest.raises(ValueError, match="Le taux de croissance r=0"):
-        add_varnelog(
-            demography=demography, pop="pop3", tL=3, tF=4, NF=3, NS=3, r=0, K=3
-        )
-
-
-def test_add_varnelog_with_wrong_mode():
-    demography = msprime.Demography()
-    with pytest.raises(ValueError, match="mode = 'harmonic' ou 'exact'"):
+    with pytest.raises(ValueError, match=match):
         add_varnelog(
             demography=demography,
             pop="pop3",
@@ -396,9 +364,9 @@ def test_add_varnelog_with_wrong_mode():
             tF=4,
             NF=3,
             NS=3,
-            r=0.2,
+            r=r,
             K=3,
-            mode="coucou",
+            mode=mode,
         )
 
 
@@ -480,10 +448,9 @@ def test_expected_T2_huge_r():
     assert expected_T2 == pytest.approx(theorical_result, rel=1e-6)
 
 
-@pytest.mark.parametrize(
-    "tL,mode", [(0, "exact"), (0, "harmonic"), (10, "exact"), (10, "harmonic")]
-)
 @pytest.mark.slow
+@pytest.mark.parametrize("tL", [0, 10])
+@pytest.mark.parametrize("mode", ["exact", "harmonic"])
 def test_expected_T2_logistique(tL, mode):
     tL = tL
     tF = 100

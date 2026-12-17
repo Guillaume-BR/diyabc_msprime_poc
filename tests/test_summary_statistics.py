@@ -416,19 +416,19 @@ def test_count_distinct_haplotypes_without_site_or_sample():
         _count_distinct_haplotypes(np.zeros((5, 0), dtype=np.int32))
 
 
-def test_count_distinct_haplotypes_around_the_overflow_threshold():
+@pytest.mark.parametrize("n_sites", [30, 31, 32, 33])
+def test_count_distinct_haplotypes_around_the_overflow_threshold(n_sites):
     """Avec 4 états, 4**30 tient dans un entier 64 bits mais 4**32 non : la
     fonction bascule alors sur la déduplication des colonnes. Les deux côtés
     du seuil doivent donner le même résultat que l'oracle (un dépassement non
     détecté confondrait des haplotypes sans lever d'erreur)."""
     assert 4**30 <= 2**62 < 4**32  # le test encadre bien le seuil
     rng = np.random.default_rng(7)
-    for n_sites in (30, 31, 32, 33):
-        matrix = rng.integers(0, 4, size=(n_sites, 40)).astype(np.int32)
-        matrix[:, 5] = matrix[:, 4]  # au moins un doublon
-        assert _count_distinct_haplotypes(matrix) == (
-            _reference_count_distinct_haplotypes(matrix)
-        ), f"{n_sites} sites"
+    matrix = rng.integers(0, 4, size=(n_sites, 40)).astype(np.int32)
+    matrix[:, 5] = matrix[:, 4]  # au moins un doublon
+    assert _count_distinct_haplotypes(matrix) == (
+        _reference_count_distinct_haplotypes(matrix)
+    ), f"{n_sites} sites"
 
 
 def test_count_distinct_haplotypes_int8_extremes():
@@ -488,21 +488,27 @@ def compare_pairwise_hamming_distances(matrix: np.ndarray) -> None:
     )
 
 
-def test_pairwise_hamming_distances_known_values():
+@pytest.mark.parametrize(
+    "matrix,match",
+    [
+        pytest.param(np.array([[0, 1, 0], [1, 0, 1]]), None, id="3_samp_2_sites"),
+        pytest.param(
+            np.array([[0, 0, 1, 1], [1, 1, 0, 0], [0, 0, 1, 1]]),
+            None,
+            id="4_samp_3_sites",
+        ),
+        pytest.param(np.array([[]]), "La matrice de génotypes est vide", id="empty"),
+    ],
+)
+def test_pairwise_hamming_distances_known_values(matrix, match):
     """Vérifie que la fonction optimisée _pairwise_hamming_distances renvoie les
     mêmes résultats que la fonction de référence pour des matrices de génotypes
     connues."""
-    # Cas simple : 3 échantillons avec 2 sites
-    matrix1 = np.array([[0, 1, 0], [1, 0, 1]])
-    compare_pairwise_hamming_distances(matrix1)
-
-    # Cas avec des colonnes identiques : 4 échantillons avec 3 sites
-    matrix2 = np.array([[0, 0, 1, 1], [1, 1, 0, 0], [0, 0, 1, 1]])
-    compare_pairwise_hamming_distances(matrix2)
-
-    # Cas sans aucun échantillon (zéro colonne) : doit lever une exception
-    with pytest.raises(ValueError, match="La matrice de génotypes est vide"):
-        _pairwise_hamming_distances(np.array([[]]))
+    if match is None:
+        assert compare_pairwise_hamming_distances(matrix) is None
+    else:
+        with pytest.raises(ValueError, match=match):
+            _pairwise_hamming_distances(matrix)
 
 
 def test_pairwise_hamming_distances_hand_derived_values():
