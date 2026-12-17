@@ -22,11 +22,11 @@ from bridge.prior_parser import parse_priors
 from bridge.reftable_loop import replay_reftable_simulation_snp, write_reftable_txt
 from bridge.scenario_parser import parse_header_scenarios
 
-suffix = "0"
+suffix = "1"
 
 SEED_OFFSET = 200_000
 
-REFERENCE_DIR = Path("reference/human_seriel")
+REFERENCE_DIR = Path("reference/toy_example4_sex_ratio_diff")
 REAL_REFTABLE_PATH = (
     REFERENCE_DIR / f"first_records_of_the_reference_table_{suffix}.txt"
 )
@@ -80,7 +80,6 @@ print(
 )
 results = replay_reftable_simulation_snp(
     reference_directory=WORK_DIR,
-    priors=priors,
     scenarios=scenarios,
     real_reftable_path=REAL_REFTABLE_PATH,
     num_loci=NUM_LOCI,

@@ -26,7 +26,7 @@ from bridge.reftable_loop import (
 )
 from bridge.scenario_parser import parse_header_scenarios
 
-suffix = "0"
+suffix = "1"
 model = "K2P"
 seriel = "_4pop"  # vide ou "_seriel"
 SEED_OFFSET = 200_000
@@ -74,7 +74,6 @@ print(
 )
 results = replay_reftable_simulation_mixed(
     reference_directory=WORK_DIR,
-    priors=priors,
     group_priors_names=group_priors_names,
     scenarios=scenarios,
     real_reftable_path=REAL_REFTABLE_PATH,
