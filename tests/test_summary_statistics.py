@@ -2299,10 +2299,10 @@ def test_allele_counts_by_sample_vs_oracle():
     ],
 )
 def test_compute_FST_constants_for_two_samples_combined(
-    i_1, nA_1, AA_1, ni_2, nA_2, AA_2, r1, r2, r3
+    ni_1, nA_1, AA_1, ni_2, nA_2, AA_2, r1, r2, r3
 ):
     s2G, s2I, s2p = _compute_FST_constants_for_two_samples_combined(
-        i_1, nA_1, AA_1, ni_2, nA_2, AA_2
+        ni_1, nA_1, AA_1, ni_2, nA_2, AA_2
     )
     assert s2G == r1
     assert s2I == r2
