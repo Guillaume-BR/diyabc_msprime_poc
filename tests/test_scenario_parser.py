@@ -24,16 +24,16 @@ from bridge.scenario_parser import (
     parse_scenario_block,
     split_scenario_blocks,
 )
-from tests.conftest import REFERENCE_DIR
+from tests.conftest import REFERENCE_DIR, _check_replace_modification
 
 
-def test_unimplemented_scenarios_are_skipped_with_warning(header_text):
+def test_unimplemented_scenarios_are_skipped_with_warning(header_text_human):
     """Les scénarios 2,3,5,6 utilisent 'split' (pas encore implémenté) :
     ils doivent être ignorés avec un avertissement, pas faire planter le
     parsing des autres scénarios.
     """
     # with pytest.warns(UserWarning, match="split"):
-    scenarios = parse_header_scenarios(header_text)
+    scenarios = parse_header_scenarios(header_text_human)
 
     # Scénarios gérables aujourd'hui : 1 (merge/varNe) et 4 (idem,
     # numérotation t11..t44). Les 4 autres utilisent split -> ignorés.
@@ -41,9 +41,9 @@ def test_unimplemented_scenarios_are_skipped_with_warning(header_text):
     assert found_indices == {1, 2, 3, 4, 5, 6}
 
 
-def test_scenario1_metadata(header_text):
-    scenarios = parse_header_scenarios(header_text)
-    scenario1 = scenarios[0]
+def test_scenario1_metadata(header_text_human):
+    scenarios = parse_header_scenarios(header_text_human)
+    scenario1 = next(s for s in scenarios if s.index == 1)
     assert scenario1.index == 1
     assert scenario1.weight == pytest.approx(0.16667)
     assert scenario1.initial_pop_size_exprs == ["N1", "N2", "N3", "N4"]
@@ -86,18 +86,18 @@ def test_scenario1_metadata(header_text):
         ),
     ],
 )
-def test_scenario1_events(header_text, index, expected):
-    scenarios = parse_header_scenarios(header_text)
+def test_scenario_events(header_text_human, index, expected):
+    scenarios = parse_header_scenarios(header_text_human)
     scenario = next(s for s in scenarios if s.index == index)
     assert scenario.events == expected
 
 
-def test_scenario2_events(header_text):
+def test_scenario2_events(header_text_human):
     """Vérifie qu'un événement 'split' (admixture) est correctement interprété
     : 't1 split 1 4 2 ra' -> pop 1 disparaît, chaque lignée part vers pop 4
     avec probabilité 'ra', sinon vers pop 2 -- sémantique vérifiée contre
     history.cpp/particuleC.cpp (voir docstring de SplitEvent)."""
-    scenarios = parse_header_scenarios(header_text)
+    scenarios = parse_header_scenarios(header_text_human)
     scenario2 = next(s for s in scenarios if s.index == 2)
 
     assert scenario2.events[4] == SplitEvent(
@@ -251,14 +251,14 @@ def test_parse_header_scenario_with_wrong_key_word():
         parse_header_scenarios(header_text)
 
 
-def test_parse_header_scenarios_with_wrong_split_format(header_text):
+def test_parse_header_scenarios_with_wrong_split_format(header_text_human):
     # Ajout d'un scénario avec un split mal formé pour voir
     # si la garde fonctionne dans _parse_header_scenario
-    header_text_with_wrong_split = header_text.replace(
-        "t11 split 1 3 2 ra", "t11 split 1 3 2"
+    new_header = _check_replace_modification(
+        header_text_human, "t11 split 1 3 2 ra", "t11 split 1 3 2"
     )
     with pytest.raises(ValueError, match="SplitEvent mal formé"):
-        parse_header_scenarios(header_text_with_wrong_split)
+        parse_header_scenarios(new_header)
 
 
 # tests sur l'existence de populations

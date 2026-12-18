@@ -129,12 +129,12 @@ def test_most_recent_time_samples_pop_seriel():
 # -----------------------------------------------
 
 
-def test_build_demography_scenario1(header_text):
+def test_build_demography_scenario1(header_text_human):
     """Vérifie que build_demography produit la bonne structure d'événements
     pour le scénario 1 de human, avec des valeurs de paramètres fixées à la
     main (pas de tirage aléatoire ici, pour isoler le test de la logique de
     construction de la démographie)."""
-    scenarios = parse_header_scenarios(header_text)
+    scenarios = parse_header_scenarios(header_text_human)
     scenario1 = next(s for s in scenarios if s.index == 1)
 
     # Valeurs choisies à la main, cohérentes avec les contraintes
@@ -169,10 +169,10 @@ def test_build_demography_scenario1(header_text):
     )
 
 
-def test_build_demography_human_scenario2_admixture(header_text):
+def test_build_demography_human_scenario2_admixture(header_text_human):
     """Vérifie que build_demography traduit un SplitEvent en événement msprime
     Admixture avec les bonnes populations et proportions (rate, 1-rate)."""
-    scenarios = parse_header_scenarios(header_text)
+    scenarios = parse_header_scenarios(header_text_human)
     scenario2 = next(s for s in scenarios if s.index == 2)
 
     values = _HUMAN_VALUES | {"ra": 0.3}
@@ -192,11 +192,11 @@ def test_build_demography_human_scenario2_admixture(header_text):
     assert admixture.proportions == pytest.approx([0.3, 0.7])
 
 
-def test_build_demography_human_scenario2_modified(header_text):
-    header_text_modified = _check_replace_modification(
-        header_text, "t1 split 1 4 2 ra", "t1 split 1 4 2 3 r1 r2"
+def test_build_demography_human_scenario2_modified(header_text_human):
+    header_text_human_modified = _check_replace_modification(
+        header_text_human, "t1 split 1 4 2 ra", "t1 split 1 4 2 3 r1 r2"
     )
-    scenarios = parse_header_scenarios(header_text_modified)
+    scenarios = parse_header_scenarios(header_text_human_modified)
     scenario2 = next(s for s in scenarios if s.index == 2)
 
     values = _HUMAN_VALUES | {
@@ -233,11 +233,11 @@ def test_build_demography_human_scenario2_modified(header_text):
         ),
     ],
 )
-def test_build_demography_with_wrong_admixture(header_text, r1, r2, match):
-    header_text_modified = _check_replace_modification(
-        header_text, "t1 split 1 4 2 ra", "t1 split 1 4 2 3 r1 r2"
+def test_build_demography_with_wrong_admixture(header_text_human, r1, r2, match):
+    header_text_human_modified = _check_replace_modification(
+        header_text_human, "t1 split 1 4 2 ra", "t1 split 1 4 2 3 r1 r2"
     )
-    scenarios = parse_header_scenarios(header_text_modified)
+    scenarios = parse_header_scenarios(header_text_human_modified)
     scenario2 = next(s for s in scenarios if s.index == 2)
 
     # Garde avec
@@ -250,13 +250,13 @@ def test_build_demography_with_wrong_admixture(header_text, r1, r2, match):
         build_demography(scenario2, values)
 
 
-def test_build_demography_with_three_ancestral_populations(header_text):
+def test_build_demography_with_three_ancestral_populations(header_text_human):
     """Vérifie que build_demography traduit un SplitEvent en événement msprime
     Admixture avec les bonnes populations et proportions (rate1, rate2, 1 - rate1 - rate2)."""
-    header_text_modified = _check_replace_modification(
-        header_text, "t1 split 1 4 2 ra", "t1 split 1 4 2 3 r1 r2"
+    header_text_human_modified = _check_replace_modification(
+        header_text_human, "t1 split 1 4 2 ra", "t1 split 1 4 2 3 r1 r2"
     )
-    scenarios = parse_header_scenarios(header_text_modified)
+    scenarios = parse_header_scenarios(header_text_human_modified)
     scenario2 = next(s for s in scenarios if s.index == 2)
 
     values = _HUMAN_VALUES | {
@@ -300,14 +300,14 @@ def test_build_demography_with_three_ancestral_populations(header_text):
 
 
 @pytest.mark.parametrize("mig_event,reverse_rate", [("mig", 0), ("smig", 0.2)])
-def test_demography_builder_with_migration(header_text, mig_event, reverse_rate):
-    header_text_modified = _check_replace_modification(
-        header_text,
+def test_demography_builder_with_migration(header_text_human, mig_event, reverse_rate):
+    header_text_human_modified = _check_replace_modification(
+        header_text_human,
         "t1 split 1 4 2 ra",
         f"tm1 {mig_event} 1 4 r1\n tm2 {mig_event} 1 4 r2\n t1 split 1 4 2 ra",
     )
 
-    scenarios = parse_header_scenarios(header_text_modified)
+    scenarios = parse_header_scenarios(header_text_human_modified)
     scenario2 = next(s for s in scenarios if s.index == 2)
 
     values = _HUMAN_VALUES | {
@@ -564,11 +564,11 @@ def test_demography_builder_with_varnelog_rescale(mode):
             )
 
 
-def test_demography_builder_with_wrong_migration_rate(header_text):
-    header_text_modified = _check_replace_modification(
-        header_text, "t1 split 1 4 2 ra", "tm1 smig 1 4 r1\n t1 split 1 4 2 ra"
+def test_demography_builder_with_wrong_migration_rate(header_text_human):
+    header_text_human_modified = _check_replace_modification(
+        header_text_human, "t1 split 1 4 2 ra", "tm1 smig 1 4 r1\n t1 split 1 4 2 ra"
     )
-    scenarios = parse_header_scenarios(header_text_modified)
+    scenarios = parse_header_scenarios(header_text_human_modified)
     scenario2 = next(s for s in scenarios if s.index == 2)
 
     values = _HUMAN_VALUES | {
@@ -634,27 +634,27 @@ def test_demography_builder_with_wrong_migration_rate(header_text):
         ),
     ],
 )
-def test_get_parameter_names_used_by_scenario(header_text, index, expected):
+def test_get_parameter_names_used_by_scenario(header_text_human, index, expected):
     """Vérifie que les scénarios 1 et 2 de human référencent bien exactement les 16 paramètres
     attendus (21 priors déclarés au total dans header.txt"""
-    scenarios = parse_header_scenarios(header_text)
+    scenarios = parse_header_scenarios(header_text_human)
     scenario = next(s for s in scenarios if s.index == index)
     used_names = get_parameter_names_used_by_scenario(scenario)
     assert used_names == expected
 
 
-def test_get_parameter_names_used_by_scenario_with_migration(header_text):
+def test_get_parameter_names_used_by_scenario_with_migration(header_text_human):
     """Vérifie que le taux demigration 'r1' est bien inclus dans les paramètres
     référencés par un scénario qui contient un MigrationEvent -- sinon il serait
     exclu à tort des colonnes du reftable.bin pour ce scénario (même bug que
     celui déjà corrigé pour t11..t44). Par contre le second taux littéral 0.0,
     lui n'est pas présent."""
-    header_text_modified = _check_replace_modification(
-        header_text,
+    header_text_human_modified = _check_replace_modification(
+        header_text_human,
         "t1 split 1 4 2 ra",
         "tm1 mig 1 4 r1\n tm2 mig 1 4 0.0\n t1 split 1 4 2 ra",
     )
-    scenarios = parse_header_scenarios(header_text_modified)
+    scenarios = parse_header_scenarios(header_text_human_modified)
     scenario2 = next(s for s in scenarios if s.index == 2)
 
     used_names = get_parameter_names_used_by_scenario(scenario2)
@@ -748,10 +748,10 @@ def test_extract_referenced_names(expr, expected):
 # ----------------------------------
 
 
-def test_rescale_demography(header_text):
+def test_rescale_demography(header_text_human):
     """Vérifie que la mise à l'échelle de la démographie fonctionne
     correctement."""
-    scenarios = parse_header_scenarios(header_text)
+    scenarios = parse_header_scenarios(header_text_human)
     scenario1 = next(s for s in scenarios if s.index == 1)
 
     values = _HUMAN_VALUES | {}
@@ -783,11 +783,13 @@ def test_rescale_demography(header_text):
 
 
 @pytest.mark.parametrize("mig_event", ["mig", "smig"])
-def test_rescale_demography_with_migration(header_text, mig_event):
-    header_text_modified = _check_replace_modification(
-        header_text, "t1 split 1 4 2 ra", f"tm1 {mig_event} 1 4 r1\n t1 split 1 4 2 ra"
+def test_rescale_demography_with_migration(header_text_human, mig_event):
+    header_text_human_modified = _check_replace_modification(
+        header_text_human,
+        "t1 split 1 4 2 ra",
+        f"tm1 {mig_event} 1 4 r1\n t1 split 1 4 2 ra",
     )
-    scenarios = parse_header_scenarios(header_text_modified)
+    scenarios = parse_header_scenarios(header_text_human_modified)
     scenario2 = next(s for s in scenarios if s.index == 2)
     values = _HUMAN_VALUES | {
         "tm1": 5,

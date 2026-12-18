@@ -127,7 +127,7 @@ OBSERVED_SNP_FILE_TE5_WITH_MAF = (
 
 
 @pytest.fixture
-def header_text() -> str:
+def header_text_human() -> str:
     return (REFERENCE_DIR / "human" / "header.txt").read_text()
 
 
@@ -179,10 +179,10 @@ def header_text_te5_with_maf() -> str:
 
 
 @pytest.fixture
-def snp_context_human(header_text) -> SnpReplayContext:
+def snp_context_human(header_text_human) -> SnpReplayContext:
     snp_path = OBSERVED_SNP_FILE_HUMAN
     snp_file_type = detect_snp_file_type(snp_path)
-    loci_description = parse_loci_description(header_text)
+    loci_description = parse_loci_description(header_text_human)
     counts_per_sample = count_individuals_per_sample(snp_path)
     sex_ratio = parse_sex_ratio(snp_path)
     maf_ratio = parse_maf_ratio(snp_path)
@@ -190,7 +190,7 @@ def snp_context_human(header_text) -> SnpReplayContext:
     reads_observed = None
     sexes_per_sample = individual_sexes_per_sample(snp_path)
     return SnpReplayContext(
-        header_text=header_text,
+        header_text=header_text_human,
         snp_path=snp_path,
         snp_file_type=snp_file_type,
         loci_description=loci_description,

@@ -36,12 +36,12 @@ from bridge.reftable_loop import _group_prior_columns
 from bridge.scenario_parser import parse_header_scenarios
 
 
-def test_pipeline_scenario1(header_text):
+def test_pipeline_scenario1(header_text_human):
     """Vérifie que le pipeline complet (header.txt -> Demography) fonctionne de
     bout en bout sur le scénario 1, et que la démographie produite a la
     structure attendue (4 populations, 3 fusions)."""
     demography, values = build_random_demography_for_scenario_index(
-        header_text, scenario_index=1, seed=42
+        header_text_human, scenario_index=1, seed=42
     )
 
     assert len(demography.populations) == 4

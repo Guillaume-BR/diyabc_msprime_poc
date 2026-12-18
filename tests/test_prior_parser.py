@@ -2,6 +2,7 @@
 header.txt, et la règle de filtrage des priors quasi-constants."""
 
 import pytest
+from conftest import _check_replace_modification
 
 from bridge.header_dataclasses import DirichletPrior, GroupPrior, OrderConstraint, Prior
 from bridge.prior_parser import (
@@ -13,8 +14,8 @@ from bridge.prior_parser import (
 )
 
 
-def test_parse_priors_and_constraints(header_text):
-    priors, constraints = parse_priors(header_text)
+def test_parse_priors_and_constraints(header_text_human):
+    priors, constraints = parse_priors(header_text_human)
 
     assert len(priors) == 21
     assert len(constraints) == 4
@@ -33,23 +34,26 @@ def test_parse_priors_and_constraints(header_text):
     assert OrderConstraint(param1="t44", operator=">", param2="t22") in constraints
 
 
-def test_parse_priors_with_invalid_category(header_text):
+def test_parse_priors_with_invalid_category(header_text_human):
     # min > max
-    header_text_invalid1 = header_text.replace(
-        "N1 N UN[1000.0,100000.0,0.0,0.0]", "N1 H UN[100000.0,1000.0,0.0,0.0]"
+    new_header = _check_replace_modification(
+        header_text_human,
+        "N1 N UN[1000.0,100000.0,0.0,0.0]",
+        "N1 H UN[100000.0,1000.0,0.0,0.0]",
     )
+
     with pytest.raises(
         NotImplementedError,
         match="Catégorie de prior non implémentée ou incorrecte : 'H'",
     ):
-        parse_priors(header_text_invalid1)
+        parse_priors(new_header)
 
 
-def test_parse_priors_with_dirichlet_two_parameters(header_text):
-    header_text = header_text.replace(
-        "ra A UN[0.05,0.95,0.0,0.0]", "ra A DI[0.05,0.95,0.0,0.0]"
+def test_parse_priors_with_dirichlet_two_parameters(header_text_human):
+    new_header = _check_replace_modification(
+        header_text_human, "ra A UN[0.05,0.95,0.0,0.0]", "ra A DI[0.05,0.95,0.0,0.0]"
     )
-    priors, _ = parse_priors(header_text)
+    priors, _ = parse_priors(new_header)
 
     dirichlet_priors = next(p for p in priors if isinstance(p, DirichletPrior))
 
@@ -59,13 +63,15 @@ def test_parse_priors_with_dirichlet_two_parameters(header_text):
     assert dirichlet_priors.max == 0.95
 
 
-def test_parse_priors_with_dirichlet_three_parameters(header_text):
-    header_text = header_text.replace("t1 split 1 4 2 ra", "t1 split 1 4 2 3 ra rb")
-    # insertion de ra,rb A DI[0.05,0.95,0.0,0.0]
-    header_text = header_text.replace(
-        "ra A UN[0.05,0.95,0.0,0.0]", "ra,rb A DI[0.05,0.95,0.0,0.0]"
+def test_parse_priors_with_dirichlet_three_parameters(header_text_human):
+    new_header = _check_replace_modification(
+        header_text_human, "t1 split 1 4 2 ra", "t1 split 1 4 2 3 ra rb"
     )
-    priors, _ = parse_priors(header_text)
+    # insertion de ra,rb A DI[0.05,0.95,0.0,0.0]
+    new_header = _check_replace_modification(
+        new_header, "ra A UN[0.05,0.95,0.0,0.0]", "ra,rb A DI[0.05,0.95,0.0,0.0]"
+    )
+    priors, _ = parse_priors(new_header)
 
     dirichlet_priors = next(p for p in priors if isinstance(p, DirichletPrior))
 
@@ -118,10 +124,10 @@ def test_parse_priors_with_dirichlet_three_parameters(header_text):
         ),
     ],
 )
-def test_parse_priors_with_invalid_dirichlet(header_text, new, match):
+def test_parse_priors_with_invalid_dirichlet(header_text_human, new, match):
     old = "ra A UN[0.05,0.95,0.0,0.0]"
-    new_header = header_text.replace(old, new)
-    assert new_header != header_text
+    new_header = _check_replace_modification(header_text_human, old, new)
+    assert new_header != header_text_human
     with pytest.raises(ValueError, match=match):
         parse_priors(new_header)
 
@@ -135,11 +141,11 @@ def test_parse_priors_no_draw_until(header_text_te1):
     assert constraints == []
 
 
-def test_parameter_names_of(header_text):
-    header_text = header_text.replace(
-        "ra A UN[0.05,0.95,0.0,0.0]", "ra,rb A DI[0.05,0.95,0.0,0.0]"
+def test_parameter_names_of(header_text_human):
+    new_header = _check_replace_modification(
+        header_text_human, "ra A UN[0.05,0.95,0.0,0.0]", "ra,rb A DI[0.05,0.95,0.0,0.0]"
     )
-    priors, _ = parse_priors(header_text)
+    priors, _ = parse_priors(new_header)
     parameter_names = parameter_names_of(priors)
     assert list(parameter_names.keys()) == [
         "N1",
@@ -182,25 +188,34 @@ def test_parse_group_priors(header_text_te2):
     "old,new,match",
     [
         pytest.param(
-            "MODEL", "MODLE", "Ligne de modèle de la section", id="wrong_model_name"
+            "MODEL K2P 10 2.00\ngroup G3",
+            "MODLE K2P 10 2.00\ngroup G3",
+            "Ligne de modèle de la section",
+            id="wrong_model_name",
         ),
         pytest.param(
-            "MODEL K2P 10 2.00",
-            "MODEL",
+            "MODEL K2P 10 2.00\ngroup G3",
+            "MODEL\ngroup G3",
             "Ligne de modèle de la section group priors",
             id="no_model_params",
         ),
-        pytest.param("MODEL K2P 10 2.00", "MODEL K2P 10", "malformée", id="miss_param"),
         pytest.param(
-            "MODEL K2P 10 2.00", "MODEL K2P x 2.00", "malformée", id="param_invalid"
+            "MODEL K2P 10 2.00\ngroup G3",
+            "MODEL K2P 10\ngroup G3",
+            "malformée",
+            id="miss_param",
+        ),
+        pytest.param(
+            "MODEL K2P 10 2.00\ngroup G3",
+            "MODEL K2P x 2.00\ngroup G3",
+            "malformée",
+            id="param_invalid",
         ),
     ],
 )
 def test_parse_group_priors_model_error(header_text_te2, old, new, match):
-    """Vérifie que parse_group_priors lève une exception si un paramètre de
-    modèle est présent mais que son nom n'est pas indiqué."""
-    # On modifie le header pour supprimer le nom du modèle
-    new_header = header_text_te2.replace(old, new)
+    """Vérifie que parse_group_priors lève une exception si la ligne du modèle est mal formatée."""
+    new_header = _check_replace_modification(header_text_te2, old, new)
     assert new_header != header_text_te2
     with pytest.raises(ValueError, match=match):
         parse_group_priors(new_header)

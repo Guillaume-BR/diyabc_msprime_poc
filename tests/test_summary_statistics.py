@@ -2291,21 +2291,22 @@ def test_allele_counts_by_sample_vs_oracle():
                 )
 
 
-def test_compute_FST_constants_for_two_samples_combined():
-    # pairs_1 = [(203, 203), (203, 203), (203, 193), (203, 203)]
-    # pairs_2 = [(203, 203), (203, 193), (197, 203), (203, 193)]
-
-    s2G, s2I, s2p = _compute_FST_constants_for_two_samples_combined(4, 7, 3, 4, 5, 1)
-
-    assert s2G == 0.25
-    assert s2I == -0.0625
-    assert s2p == 0.015625
-
-    # second test avec une allele non_presente
-    s2G, s2I, s2p = _compute_FST_constants_for_two_samples_combined(0, 0, 0, 0, 0, 0)
-    assert s2G == 0
-    assert s2I == 0
-    assert s2p == 0
+@pytest.mark.parametrize(
+    "ni_1,nA_1,AA_1,ni_2,nA_2,AA_2,r1,r2,r3",
+    [
+        pytest.param(4, 7, 3, 4, 5, 1, 0.25, -0.0625, 0.015625, id="allel_present"),
+        pytest.param(0, 0, 0, 0, 0, 0, 0, 0, 0, id="allel_non_present"),
+    ],
+)
+def test_compute_FST_constants_for_two_samples_combined(
+    i_1, nA_1, AA_1, ni_2, nA_2, AA_2, r1, r2, r3
+):
+    s2G, s2I, s2p = _compute_FST_constants_for_two_samples_combined(
+        i_1, nA_1, AA_1, ni_2, nA_2, AA_2
+    )
+    assert s2G == r1
+    assert s2I == r2
+    assert s2p == r3
 
 
 def test_compute_FST_constants_on_all_alleles_for_two_samples():

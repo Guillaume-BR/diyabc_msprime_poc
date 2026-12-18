@@ -190,12 +190,12 @@ def test_build_sample_sets_from_scenario_raises_on_count_mismatch():
         )
 
 
-def test_simulate_independent_loci_scenario1(header_text):
+def test_simulate_independent_loci_scenario1(header_text_human):
     """Vérifie que build_samples_argument construit bien le dict attendu par
     msprime.sim_ancestry, avec les bons noms de populations et le bon nombre
     d'individus par population."""
     demography, _ = build_random_demography_for_scenario_index(
-        header_text, scenario_index=1, seed=42
+        header_text_human, scenario_index=1, seed=42
     )
     samples = build_samples_argument(OBSERVED_SNP_FILE_HUMAN)
 
@@ -218,12 +218,12 @@ def test_simulate_independent_loci_scenario1(header_text):
         assert ts.num_samples == 30 * 4 * 2
 
 
-def test_simulate_snp_genotypes_scenario1(header_text):
+def test_simulate_snp_genotypes_scenario1(header_text_human):
     """Vérifie que chaque locus simulé est polymorphe (au moins un 0 et un 1
     parmi les génotypes), garantissant la propriété centrale de l'algorithme de
     Hudson : exactement une mutation par locus, jamais un locus monomorphe."""
     demography, _ = build_random_demography_for_scenario_index(
-        header_text, scenario_index=1, seed=42
+        header_text_human, scenario_index=1, seed=42
     )
     samples = build_samples_argument(OBSERVED_SNP_FILE_HUMAN)
 
@@ -240,13 +240,13 @@ def test_simulate_snp_genotypes_scenario1(header_text):
         assert set(all_genotypes) == {0, 1}, f"Locus non polymorphe : {locus_genotypes}"
 
 
-def test_simulate_snp_genotypes_grouped_by_sample(header_text):
+def test_simulate_snp_genotypes_grouped_by_sample(header_text_human):
     """Vérifie que les génotypes sont bien regroupés par nom de
     population (pop1..pop4), avec le bon nombre de lignées par groupe
     (30 individus x ploidy 2 = 60 lignées par population), et que chaque
     locus reste globalement polymorphe."""
     demography, _ = build_random_demography_for_scenario_index(
-        header_text, scenario_index=1, seed=42
+        header_text_human, scenario_index=1, seed=42
     )
     samples = build_samples_argument(OBSERVED_SNP_FILE_HUMAN)
 
@@ -301,9 +301,9 @@ def test_build_male_only_samples_argument_snp():
     assert samples == {"pop1": 10, "pop2": 10, "pop3": 10}
 
 
-def test_simulate_shared_ancestry_loci(header_text):
+def test_simulate_shared_ancestry_loci(header_text_human):
     demography, _ = build_random_demography_for_scenario_index(
-        header_text, scenario_index=1, seed=42
+        header_text_human, scenario_index=1, seed=42
     )
     samples = build_samples_argument(OBSERVED_SNP_FILE_HUMAN)
     shared_ancestry = simulate_shared_ancestry_loci(
@@ -1186,7 +1186,7 @@ def test_with_maf_filter_shared_ancestry_matches_reference(
     assert all(t is trees[0] for t in trees)
 
 
-def test_with_maf_filter_no_filter_matches_direct_call(header_text):
+def test_with_maf_filter_no_filter_matches_direct_call(header_text_human):
     """maf=0.0 doit produire EXACTEMENT le même résultat qu'un appel
     direct à simulate_independent_loci + simulate_snp_genotypes (même
     graine pour les deux, comme fait déjà chaque branche de
@@ -1194,7 +1194,7 @@ def test_with_maf_filter_no_filter_matches_direct_call(header_text):
     ne change rien aux datasets déjà validés sans filtre MAF actif
     (human, toy_example5)."""
     demography, _ = build_random_demography_for_scenario_index(
-        header_text, scenario_index=1, seed=42
+        header_text_human, scenario_index=1, seed=42
     )
     samples = build_samples_argument(OBSERVED_SNP_FILE_HUMAN)
     num_loci = 10

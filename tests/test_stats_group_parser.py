@@ -24,13 +24,13 @@ def test_split_stats_blocks(header_text_te2):
     assert blocks[0].startswith("group G1 (16)")
 
 
-def test_parse_requested_statistic_names_human_old_vocabulary(header_text):
+def test_parse_requested_statistic_names_human_old_vocabulary(header_text_human):
     """Le parseur est purement syntaxique -- il fonctionne aussi sur le
     vocabulaire ANCIEN (obsolète) de human/header.txt (HP0/HM1/HV1/HMO/
     FP0.../AP0...), même si ces noms ne correspondent à aucune statistique
     calculée par summary_statistics.py (incohérence connue de ce header.txt,
     voir notes/exploration.md)."""
-    names = parse_requested_statistic_names(header_text)
+    names = parse_requested_statistic_names(header_text_human)
 
     assert len(names) == 112
     assert names[:5] == ["HP0_1", "HP0_2", "HP0_3", "HP0_4", "HM1_1"]

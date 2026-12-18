@@ -7,6 +7,7 @@ import random
 
 import numpy as np
 import pytest
+from conftest import _check_replace_modification
 from scipy import stats as scipy_stats
 
 from bridge.header_dataclasses import DirichletPrior, Prior, Scenario
@@ -198,11 +199,11 @@ def test_dirichlet_values_neutrality(names):
 
 
 # Tests sur draw_parameter_values
-def test_draw_parameter_values(header_text):
+def test_draw_parameter_values(header_text_human):
     """Vérifie que draw_parameter_values tire bien une valeur pour chaque
     prior, et que le tirage retourné respecte toutes les contraintes d'ordre
     (t4>t3, t3>t2, t44>t33, t44>t22)."""
-    priors, constraints = parse_priors(header_text)
+    priors, constraints = parse_priors(header_text_human)
 
     seed = 42
     values = draw_parameter_values(priors, constraints, seed)
@@ -215,10 +216,10 @@ def test_draw_parameter_values(header_text):
         assert constraint.is_satisfied(values)
 
 
-def test_draw_parameter_values_reproducible(header_text):
+def test_draw_parameter_values_reproducible(header_text_human):
     """Même graine -> même tirage (déterminisme attendu pour la
     reproductibilité scientifique)."""
-    priors, constraints = parse_priors(header_text)
+    priors, constraints = parse_priors(header_text_human)
 
     values1 = draw_parameter_values(priors, constraints, seed=123)
     values2 = draw_parameter_values(priors, constraints, seed=123)
@@ -226,11 +227,12 @@ def test_draw_parameter_values_reproducible(header_text):
     assert values1 == values2
 
 
-def test_draw_parameter_values_with_dirichlet_prior(header_text):
-    header_text = header_text.replace(
-        "ra A UN[0.05,0.95,0.0,0.0]", "ra,rb A DI[0.05,0.95,0.0,0.0]"
+def test_draw_parameter_values_with_dirichlet_prior(header_text_human):
+    header_modified = _check_replace_modification(
+        header_text_human, "ra A UN[0.05,0.95,0.0,0.0]", "ra,rb A DI[0.05,0.95,0.0,0.0]"
     )
-    priors, constraints = parse_priors(header_text)
+
+    priors, constraints = parse_priors(header_modified)
     dirichlet_prior = next(p for p in priors if isinstance(p, DirichletPrior))
     results = draw_parameter_values(priors, constraints, seed=42)
     assert "ra" in results
@@ -243,13 +245,13 @@ def test_draw_parameter_values_with_dirichlet_prior(header_text):
     assert results == results2
 
 
-def test_draw_parameter_values_rounds_N_and_T_not_A(header_text):
+def test_draw_parameter_values_rounds_N_and_T_not_A(header_text_human):
     """DIYABC arrondit à l'entier le plus proche les priors de catégorie
     N (taille) et T (temps) juste après le tirage, mais laisse le taux
     d'admixture (catégorie A, ex: 'ra') continu -- vérifié contre
     particuleC.cpp ("if (category<2) value = floor(0.5+value)", avec
     category 0=N, 1=T, 2=A dans header.cpp)."""
-    priors, constraints = parse_priors(header_text)
+    priors, constraints = parse_priors(header_text_human)
     priors_by_name = {p.name: p for p in priors}
 
     non_integer_ra_seen = False
@@ -278,12 +280,12 @@ class _FakeRng:
         return self._value
 
 
-def test_draw_scenario_uses_weight(header_text):
+def test_draw_scenario_uses_weight(header_text_human):
     """Sur les 6 scénarios de human (poids ~1/6 chacun), un tirage sur de
     nombreuses graines doit produire les 6 indices possibles -- preuve
     que le poids est bien utilisé pour sélectionner le scénario, pas un
     choix fixe (particuleC.cpp::ParticleC::drawscenario)."""
-    scenarios = parse_header_scenarios(header_text)
+    scenarios = parse_header_scenarios(header_text_human)
 
     drawn_indices = {draw_scenario(scenarios, seed).index for seed in range(1, 201)}
 

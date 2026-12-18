@@ -4,10 +4,10 @@ header.txt."""
 from bridge.loci_parser import parse_loci_description
 
 
-def test_parse_loci_description(header_text):
+def test_parse_loci_description(header_text_human):
     """Vérifie le parsing de la section 'loci description' de human, format
     condensé à un seul type d'héritage."""
-    description = parse_loci_description(header_text)
+    description = parse_loci_description(header_text_human)
 
     assert description.loci_counts_by_heritage == {"A": 5000}
     assert description.group == "G1"

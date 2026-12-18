@@ -65,12 +65,14 @@ def test_detect_mu(header_text_te4, header_text_te2):
     mu2 = _detect_mu(header_text_te2)
     assert mu2 == "µ"
 
-    fake_header = header_text_te2.replace("µ", "mu")
+    fake_header = header_text_te2.replace(
+        "µ", "mu"
+    )  # pas _check_replace_modification car mu present 3 fois
     mu3 = _detect_mu(fake_header)
     assert mu3 == "mu"
 
 
-def test_check_header_with_dirichlet_prior(header_text):
+def test_check_header_with_dirichlet_prior(header_text_human):
     priors = [
         DirichletPrior(
             names=["ra", "rb"],
@@ -84,17 +86,17 @@ def test_check_header_with_dirichlet_prior(header_text):
     ]
 
     # Everything ok
-    header_text1 = _check_replace_modification(
-        header_text, "t1 split 1 4 2 ra", "t1 split 1 4 2 3 ra rb"
+    header_text_human1 = _check_replace_modification(
+        header_text_human, "t1 split 1 4 2 ra", "t1 split 1 4 2 3 ra rb"
     )
-    scenarios = [parse_header_scenarios(header_text1)[1]]
+    scenarios = [parse_header_scenarios(header_text_human1)[1]]
     assert not check_header_with_dirichlet_prior(priors, scenarios)
 
     # cas mixte
-    header_text2 = _check_replace_modification(
-        header_text, "t1 split 1 4 2 ra", "t1 split 1 4 2 3 ra rc"
+    header_text_human2 = _check_replace_modification(
+        header_text_human, "t1 split 1 4 2 ra", "t1 split 1 4 2 3 ra rc"
     )
-    scenarios = [parse_header_scenarios(header_text2)[1]]
+    scenarios = [parse_header_scenarios(header_text_human2)[1]]
     with pytest.raises(
         ValueError,
         match="Des taux identiques d'admixture dans le prior et dans le scénario sont nécessaires.",
@@ -102,7 +104,7 @@ def test_check_header_with_dirichlet_prior(header_text):
         check_header_with_dirichlet_prior(priors, scenarios)
 
     # un seul taux avec ra,rb
-    scenarios = [parse_header_scenarios(header_text)[2]]
+    scenarios = [parse_header_scenarios(header_text_human)[2]]
     with pytest.raises(
         ValueError,
         match="Les taux d'admixture déclarés dans les priors et les scénarios diffèrent.",
@@ -131,10 +133,10 @@ def test_check_header_with_dirichlet_prior(header_text):
     ]
 
     # deux priors de Dirichlet distinct
-    header_text3 = _check_replace_modification(
-        header_text, "t1 split 1 4 2 ra", "t1 split 1 4 2 3 ra rc"
+    header_text_human3 = _check_replace_modification(
+        header_text_human, "t1 split 1 4 2 ra", "t1 split 1 4 2 3 ra rc"
     )
-    scenarios = [parse_header_scenarios(header_text3)[1]]
+    scenarios = [parse_header_scenarios(header_text_human3)[1]]
     with pytest.raises(
         ValueError, match="Les taux viennent de plusieurs priors de Dirichlet :"
     ):
@@ -142,21 +144,21 @@ def test_check_header_with_dirichlet_prior(header_text):
 
 
 def test_check_header_with_dirichlet_prior_accepts_independent_uniform_rates(
-    header_text,
+    header_text_human,
 ):
     """Un split k=3 dont les deux taux sont des priors classiques indépendants
     (`ra` et `rb` en UN) est légal et ne doit pas être refusé : le contrôle ne
     concerne que les taux déclarés dans un prior de Dirichlet."""
-    header_text = _check_replace_modification(
-        header_text, "t1 split 1 4 2 ra", "t1 split 1 4 2 3 ra rb"
+    header_text_human = _check_replace_modification(
+        header_text_human, "t1 split 1 4 2 ra", "t1 split 1 4 2 3 ra rb"
     )
-    header_text = _check_replace_modification(
-        header_text,
+    header_text_human = _check_replace_modification(
+        header_text_human,
         "ra A UN[0.05,0.95,0.0,0.0]",
         "ra A UN[0.05,0.5,0.0,0.0]\nrb A UN[0.05,0.5,0.0,0.0]",
     )
-    priors, _ = parse_priors(header_text)
-    scenarios = [parse_header_scenarios(header_text)[1]]
+    priors, _ = parse_priors(header_text_human)
+    scenarios = [parse_header_scenarios(header_text_human)[1]]
 
     # Garde-fou du test : sans Dirichlet, il ne peut passer à vide que si
     # `split` porte bien deux taux.
@@ -222,10 +224,7 @@ def test_time_bounds(expr, result, match):
             _time_bounds(expr, prior_by_name=prior_by_name)
 
 
-params_time = [50, 100]
-
-
-@pytest.mark.parametrize("max_e", params_time)
+@pytest.mark.parametrize("max_e", [50, 100])
 def test_order_is_guaranteed_without_constraints(max_e):
     prior_by_name = {
         "te": Prior(
@@ -375,23 +374,34 @@ def test_check_migration_dates_order_with_priors():
     )
 
 
-def test_check_migration_dates_order_on_human(header_text):
-    new_header1 = header_text.replace(
+@pytest.mark.parametrize(
+    "new,match",
+    [
+        pytest.param(
+            "0 sample 4\nt2 mig 1 4 ra\nt3 mig 1 4 0\nt1 split 1 4 2 ra",
+            None,
+            id="check_ok",
+        ),
+        pytest.param(
+            "0 sample 4\nt3 mig 1 4 ra\nt2 mig 1 4 0\nt1 split 1 4 2 ra",
+            "1 -> 4",
+            id="check_non_ok",
+        ),
+    ],
+)
+def test_check_migration_dates_order_on_human(header_text_human, new, match):
+    new_header = _check_replace_modification(
+        header_text_human,
         "0 sample 4\nt1 split 1 4 2 ra",
-        "0 sample 4\nt2 mig 1 4 ra\nt3 mig 1 4 0\nt1 split 1 4 2 ra",
+        new,
     )
-    priors, constraints = parse_priors(new_header1)
-    scenarios = parse_header_scenarios(new_header1)
-    assert check_migration_dates_order(priors, constraints, scenarios) is None
-
-    new_header2 = header_text.replace(
-        "0 sample 4\nt1 split 1 4 2 ra",
-        "0 sample 4\nt3 mig 1 4 ra\nt2 mig 1 4 0\nt1 split 1 4 2 ra",
-    )
-    priors, constraints = parse_priors(new_header2)
-    scenarios = parse_header_scenarios(new_header2)
-    with pytest.raises(ValueError, match="1 -> 4"):
-        check_migration_dates_order(priors, constraints, scenarios)
+    priors, constraints = parse_priors(new_header)
+    scenarios = parse_header_scenarios(new_header)
+    if match is None:
+        assert check_migration_dates_order(priors, constraints, scenarios) is None
+    else:
+        with pytest.raises(ValueError, match=match):
+            check_migration_dates_order(priors, constraints, scenarios)
 
 
 # ----------------------------------------
@@ -423,7 +433,7 @@ def test_simulate_from_directory(tmp_path, snp_context_human):
     GENERAL_BINARY_PATH is None,
     reason="Variable d'environnement DIYABC_GENERAL_PATH non définie.",
 )
-def test_run_reftable_simulation_scenario1(header_text):
+def test_run_reftable_simulation_scenario1(header_text_human):
     """Vérifie que run_reftable_simulation_snp produit bien nrec particules
     distinctes (tirages de paramètres différents), chacune avec ses 130
     statistiques résumées calculées.
@@ -432,7 +442,7 @@ def test_run_reftable_simulation_scenario1(header_text):
     force toutes les particules dessus, isolant ce test du tirage pondéré
     (voir test_run_reftable_simulation_draws_multiple_scenarios pour ça).
     """
-    scenarios = parse_header_scenarios(header_text)
+    scenarios = parse_header_scenarios(header_text_human)
     scenario1 = next(s for s in scenarios if s.index == 1)
 
     nrec = 4
@@ -467,7 +477,7 @@ def test_run_reftable_simulation_scenario1(header_text):
     GENERAL_BINARY_PATH is None,
     reason="Variable d'environnement DIYABC_GENERAL_PATH non définie.",
 )
-def test_run_reftable_simulation_draws_multiple_scenarios(header_text):
+def test_run_reftable_simulation_draws_multiple_scenarios(header_text_human):
     """Avec les 6 scénarios de human en candidats, les particules doivent
     se répartir sur PLUSIEURS scénarios différents (pas toutes sur le
     même) -- preuve que le tirage pondéré par `weight` est bien exercé
@@ -477,7 +487,7 @@ def test_run_reftable_simulation_draws_multiple_scenarios(header_text):
     draw_scenario et draw_parameter_values, voir
     _SCENARIO_DRAW_SEED_OFFSET dans reftable_loop.py, puis une seconde fois
     le 05/10 quand la graine du tirage est passée par `_locus_seed`)."""
-    scenarios = parse_header_scenarios(header_text)
+    scenarios = parse_header_scenarios(header_text_human)
 
     nrec = 6
     results = run_reftable_simulation_snp(
@@ -491,28 +501,30 @@ def test_run_reftable_simulation_draws_multiple_scenarios(header_text):
     assert [r.scenario_index for r in results] == [6, 4, 6, 1, 5, 6]
 
 
-def test_run_reftable_simulation_snp_with_wrong_header_dirichlet(header_text, tmp_path):
-    header_text = _check_replace_modification(
-        header_text, "t1 split 1 4 2 ra", "t1 split 1 4 2 3 ra rb"
+def test_run_reftable_simulation_snp_with_wrong_header_dirichlet(
+    header_text_human, tmp_path
+):
+    header_text_human = _check_replace_modification(
+        header_text_human, "t1 split 1 4 2 ra", "t1 split 1 4 2 3 ra rb"
     )
-    header_text = _check_replace_modification(
-        header_text, "ra A UN[0.05,0.95,0.0,0.0]", "ra,rc A DI[0.05,0.95,0.0,0.0]"
+    header_text_human = _check_replace_modification(
+        header_text_human, "ra A UN[0.05,0.95,0.0,0.0]", "ra,rc A DI[0.05,0.95,0.0,0.0]"
     )
-    (tmp_path / "headerRF.txt").write_text(header_text)
+    (tmp_path / "headerRF.txt").write_text(header_text_human)
     with pytest.raises(
         ValueError,
         match="Des taux identiques d'admixture dans le prior et dans le scénario sont nécessaires",
     ):
         run_reftable_simulation_snp(
             reference_directory=tmp_path,
-            scenarios=parse_header_scenarios(header_text),
+            scenarios=parse_header_scenarios(header_text_human),
             nrec=1,
         )
 
 
-def test_run_reftable_simulation_snp_with_migration(header_text, tmp_path):
+def test_run_reftable_simulation_snp_with_migration(header_text_human, tmp_path):
     new_header1 = _check_replace_modification(
-        header_text,
+        header_text_human,
         "0 sample 4\nt1 split 1 4 2 ra",
         "0 sample 4\nt3 mig 1 4 ra\nt2 mig 1 4 0\nt1 split 1 4 2 ra",
     )
@@ -526,12 +538,12 @@ def test_run_reftable_simulation_snp_with_migration(header_text, tmp_path):
         )
 
 
-def test_write_reftable_bin_without_group_priors(tmp_path, header_text):
+def test_write_reftable_bin_without_group_priors(tmp_path, header_text_human):
     """Vérifie l'écriture du reftable.bin, et sa relecture (vérification
     manuelle du format, sans dépendre de readReftable.R pour ce test
     Python -- juste une vérification structurelle du binaire produit)."""
-    priors, _ = parse_priors(header_text)
-    scenarios = parse_header_scenarios(header_text)
+    priors, _ = parse_priors(header_text_human)
+    scenarios = parse_header_scenarios(header_text_human)
     scenario1 = next(s for s in scenarios if s.index == 1)
 
     nrec = 3
@@ -577,7 +589,7 @@ def test_write_reftable_bin_with_group_priors(tmp_path, microsat_context_te1):
     GENERAL_BINARY_PATH is None,
     reason="Variable d'environnement DIYABC_GENERAL_PATH non définie.",
 )
-def test_write_reftable_bin_multi_scenario(tmp_path, header_text):
+def test_write_reftable_bin_multi_scenario(tmp_path, header_text_human):
     """Vérifie la structure du reftable.bin quand plusieurs scénarios
     sont candidats : nscen/nrecscen/nparam doivent porter sur TOUS les
     scénarios candidats (pas seulement ceux tirés), et chaque
@@ -585,8 +597,8 @@ def test_write_reftable_bin_multi_scenario(tmp_path, header_text):
     floats -- pas d'union de colonnes ni de NA écrite sur disque
     (vérifié empiriquement contre reftable.cpp et un vrai reftableRF.bin
     multi-scénario -- voir write_reftable_bin)."""
-    priors, _ = parse_priors(header_text)
-    scenarios = parse_header_scenarios(header_text)
+    priors, _ = parse_priors(header_text_human)
+    scenarios = parse_header_scenarios(header_text_human)
 
     nrec = 6
     results = run_reftable_simulation_snp(
@@ -653,7 +665,7 @@ def test_write_reftable_bin_multi_scenario(tmp_path, header_text):
     reason="Variable d'environnement DIYABC_GENERAL_PATH non définie.",
 )
 def test_write_reftable_txt_header_lowercase_and_real_value_for_unused_params(
-    tmp_path, header_text
+    tmp_path, header_text_human
 ):
     """Vérifie que l'en-tête utilise 'scenario' en minuscule (pas 'Scenario'),
     et que les paramètres non pertinents au scénario tiré d'une ligne
@@ -674,8 +686,8 @@ def test_write_reftable_txt_header_lowercase_and_real_value_for_unused_params(
     comme `scenarios` -- exerce l'union des colonnes (21 params, dont
     'ra' et t11..t44 propres aux scénarios 2-6).
     """
-    priors, _ = parse_priors(header_text)
-    all_scenarios = parse_header_scenarios(header_text)
+    priors, _ = parse_priors(header_text_human)
+    all_scenarios = parse_header_scenarios(header_text_human)
     scenario1 = next(s for s in all_scenarios if s.index == 1)
 
     results = run_reftable_simulation_snp(
@@ -724,7 +736,7 @@ def test_kept_param_names_by_scenario(header_text_te1):
     assert len(result) == 2
 
 
-def test_kept_param_names_by_scenario_with_dirichlet_prior(header_text):
+def test_kept_param_names_by_scenario_with_dirichlet_prior(header_text_human):
     """Un prior de Dirichlet `ra,rb` donne deux colonnes consécutives, dans
     l'ordre de déclaration, pour les scénarios dont un `split` les référence,
     et aucune pour les scénarios qui ne les référencent pas.
@@ -733,23 +745,23 @@ def test_kept_param_names_by_scenario_with_dirichlet_prior(header_text):
     header reste cohérent : scénarios 2, 3, 5, 6 utilisent le Dirichlet,
     scénarios 1 et 4 (sans `split`) ne l'utilisent pas.
     """
-    header_text = _check_replace_modification(
-        header_text, "t1 split 1 4 2 ra", "t1 split 1 4 2 3 ra rb"
+    header_text_human = _check_replace_modification(
+        header_text_human, "t1 split 1 4 2 ra", "t1 split 1 4 2 3 ra rb"
     )
-    header_text = _check_replace_modification(
-        header_text, "t1 split 1 3 2 ra", "t1 split 1 3 2 4 ra rb"
+    header_text_human = _check_replace_modification(
+        header_text_human, "t1 split 1 3 2 ra", "t1 split 1 3 2 4 ra rb"
     )
-    header_text = _check_replace_modification(
-        header_text, "t11 split 1 4 2 ra", "t11 split 1 4 2 3 ra rb"
+    header_text_human = _check_replace_modification(
+        header_text_human, "t11 split 1 4 2 ra", "t11 split 1 4 2 3 ra rb"
     )
-    header_text = _check_replace_modification(
-        header_text, "t11 split 1 3 2 ra", "t11 split 1 3 2 4 ra rb"
+    header_text_human = _check_replace_modification(
+        header_text_human, "t11 split 1 3 2 ra", "t11 split 1 3 2 4 ra rb"
     )
-    header_text = _check_replace_modification(
-        header_text, "ra A UN[0.05,0.95,0.0,0.0]", "ra,rb A DI[0.05,0.95,0.0,0.0]"
+    header_text_human = _check_replace_modification(
+        header_text_human, "ra A UN[0.05,0.95,0.0,0.0]", "ra,rb A DI[0.05,0.95,0.0,0.0]"
     )
-    priors, _ = parse_priors(header_text)
-    scenarios = parse_header_scenarios(header_text)
+    priors, _ = parse_priors(header_text_human)
+    scenarios = parse_header_scenarios(header_text_human)
     results = _kept_param_names_by_scenario(priors, scenarios)
 
     for index in (2, 3, 5, 6):
@@ -794,37 +806,37 @@ def test_historical_columns_order(microsat_context_te1_modified):
 
 def test_historical_column_order_with_dirichlet_prior(microsat_context_te1_modified):
     header_text = microsat_context_te1_modified.header_text
-    header_text = _check_replace_modification(
+    new_header = _check_replace_modification(
         header_text, "t421 split 4 2 1 ra", "t421 split 4 2 1 3 ra rb"
     )
-    header_text = _check_replace_modification(
-        header_text, "ra A UN[0.05,0.95,0.0,0.0]", "ra,rb A DI[0.05,0.95,0.0,0.0]"
+    new_header = _check_replace_modification(
+        new_header, "ra A UN[0.05,0.95,0.0,0.0]", "ra,rb A DI[0.05,0.95,0.0,0.0]"
     )
-    priors, _ = parse_priors(header_text)
-    scenarios = parse_header_scenarios(header_text)
-    header_line = header_text.splitlines()[-1]
+    priors, _ = parse_priors(new_header)
+    scenarios = parse_header_scenarios(new_header)
+    header_line = new_header.splitlines()[-1]
 
     with pytest.raises(ValueError, match=r"incohérentes.*rb"):
         _historical_columns_order(header_line, priors, scenarios)
 
-    header_line = header_line.replace("N4 ra t41", "N4 ra rb t41")
-    result = _historical_columns_order(header_line, priors, scenarios)
+    new_header_line = header_line.replace("N4 ra t41", "N4 ra rb t41")
+    result = _historical_columns_order(new_header_line, priors, scenarios)
     assert "rb" in result
     assert result.index("ra") + 1 == result.index("rb")
 
-    header_line = header_line.replace("N4 ra rb t41", "N4 rb ra t41")
+    new_header_line = new_header_line.replace("N4 ra t41", "N4 rb ra t41")
     assert result.index("ra") + 1 == result.index("rb")
 
 
-def test_write_reftable_txt_with_dirichlet(header_text, tmp_path):
-    header_text = _check_replace_modification(
-        header_text, "ra A UN[0.05,0.95,0.0,0.0]", "ra,rb A DI[0.05,0.95,0.0,0.0]"
+def test_write_reftable_txt_with_dirichlet(header_text_human, tmp_path):
+    new_header = _check_replace_modification(
+        header_text_human, "ra A UN[0.05,0.95,0.0,0.0]", "ra,rb A DI[0.05,0.95,0.0,0.0]"
     )
-    header_text = _check_replace_modification(
-        header_text, "t1 split 1 4 2 ra", "t1 split 1 4 2 3 ra rb"
+    new_header = _check_replace_modification(
+        new_header, "t1 split 1 4 2 ra", "t1 split 1 4 2 3 ra rb"
     )
-    priors, _ = parse_priors(header_text)
-    scenarios = parse_header_scenarios(header_text)
+    priors, _ = parse_priors(new_header)
+    scenarios = parse_header_scenarios(new_header)
     parameter_values = {
         name: 0.1 for name in _kept_param_names_by_scenario(priors, scenarios)[2]
     }
@@ -965,41 +977,43 @@ def test_group_prior_column_names_follows_trailer_spelling(header_text_te2):
     assert names[0] == "mumic_1"  # le premier nom attendu, en dur
 
 
-def test_run_reftable_simulation_snp_with_dirichelt_split_txt(header_text, tmp_path):
-    snp_filename = header_text.splitlines()[0].strip()
+def test_run_reftable_simulation_snp_with_dirichelt_split_txt(
+    header_text_human, tmp_path
+):
+    snp_filename = header_text_human.splitlines()[0].strip()
     shutil.copy(REFERENCE_DIR / "human" / "headerRF.txt", tmp_path / "headerRF.txt")
     shutil.copy(REFERENCE_DIR / "human" / snp_filename, tmp_path / snp_filename)
-    header_text = (tmp_path / "headerRF.txt").read_text()
+    header_text_human = (tmp_path / "headerRF.txt").read_text()
     # modification du header human
-    header_text = _check_replace_modification(
-        header_text,
+    new_header = _check_replace_modification(
+        header_text_human,
         "21 parameters and 130 summary statistics",
         "22 parameters and 130 summary statistics",
     )
 
-    header_text = _check_replace_modification(
-        header_text, "t1 split 1 4 2 ra", "t1 split 1 4 2 3 ra rb"
+    new_header = _check_replace_modification(
+        new_header, "t1 split 1 4 2 ra", "t1 split 1 4 2 3 ra rb"
     )
-    header_text = _check_replace_modification(
-        header_text, "t1 split 1 3 2 ra", "t1 split 1 3 2 4 ra rb"
+    new_header = _check_replace_modification(
+        new_header, "t1 split 1 3 2 ra", "t1 split 1 3 2 4 ra rb"
     )
-    header_text = _check_replace_modification(
-        header_text, "t11 split 1 4 2 ra", "t11 split 1 4 2 3 ra rb"
+    new_header = _check_replace_modification(
+        new_header, "t11 split 1 4 2 ra", "t11 split 1 4 2 3 ra rb"
     )
-    header_text = _check_replace_modification(
-        header_text, "t11 split 1 3 2 ra", "t11 split 1 3 2 4 ra rb"
-    )
-
-    header_text = _check_replace_modification(
-        header_text, "ra A UN[0.05,0.95,0.0,0.0]", "ra,rb A DI[0.05,0.95,0.0,0.0]"
+    new_header = _check_replace_modification(
+        new_header, "t11 split 1 3 2 ra", "t11 split 1 3 2 4 ra rb"
     )
 
-    header_text = _check_replace_modification(
-        header_text, "Nbn34 t4 Na ra t11", "Nbn34 t4 Na ra rb t11"
+    new_header = _check_replace_modification(
+        new_header, "ra A UN[0.05,0.95,0.0,0.0]", "ra,rb A DI[0.05,0.95,0.0,0.0]"
     )
-    (tmp_path / "headerRF.txt").write_text(header_text)
-    priors, _ = parse_priors(header_text)
-    scenarios = parse_header_scenarios(header_text)
+
+    new_header = _check_replace_modification(
+        new_header, "Nbn34 t4 Na ra t11", "Nbn34 t4 Na ra rb t11"
+    )
+    (tmp_path / "headerRF.txt").write_text(new_header)
+    priors, _ = parse_priors(new_header)
+    scenarios = parse_header_scenarios(new_header)
     results = run_reftable_simulation_snp(
         reference_directory=tmp_path,
         scenarios=scenarios,
@@ -1031,7 +1045,7 @@ def test_run_reftable_simulation_snp_with_dirichelt_split_txt(header_text, tmp_p
         assert len(line) == len(header_line)
 
 
-def test_write_reftable_bin_with_dirichlet_prior(header_text, tmp_path):
+def test_write_reftable_bin_with_dirichlet_prior(header_text_human, tmp_path):
     """Le reftable.bin écrit une colonne par nom d'un prior de Dirichlet.
 
     Header human dont tous les `split` sont passés en k=3 (`... ra rb`) et
@@ -1040,24 +1054,24 @@ def test_write_reftable_bin_with_dirichlet_prior(header_text, tmp_path):
     Pas de simulation : deux ParticleResult faits à la main, relus octet par
     octet (format : voir write_reftable_bin).
     """
-    original_header_text = header_text
-    header_text = _check_replace_modification(
-        header_text, "t1 split 1 4 2 ra", "t1 split 1 4 2 3 ra rb"
+    original_header_text_human = header_text_human
+    header_text_human = _check_replace_modification(
+        header_text_human, "t1 split 1 4 2 ra", "t1 split 1 4 2 3 ra rb"
     )
-    header_text = _check_replace_modification(
-        header_text, "t1 split 1 3 2 ra", "t1 split 1 3 2 4 ra rb"
+    header_text_human = _check_replace_modification(
+        header_text_human, "t1 split 1 3 2 ra", "t1 split 1 3 2 4 ra rb"
     )
-    header_text = _check_replace_modification(
-        header_text, "t11 split 1 4 2 ra", "t11 split 1 4 2 3 ra rb"
+    header_text_human = _check_replace_modification(
+        header_text_human, "t11 split 1 4 2 ra", "t11 split 1 4 2 3 ra rb"
     )
-    header_text = _check_replace_modification(
-        header_text, "t11 split 1 3 2 ra", "t11 split 1 3 2 4 ra rb"
+    header_text_human = _check_replace_modification(
+        header_text_human, "t11 split 1 3 2 ra", "t11 split 1 3 2 4 ra rb"
     )
-    header_text = _check_replace_modification(
-        header_text, "ra A UN[0.05,0.95,0.0,0.0]", "ra,rb A DI[0.05,0.95,0.0,0.0]"
+    header_text_human = _check_replace_modification(
+        header_text_human, "ra A UN[0.05,0.95,0.0,0.0]", "ra,rb A DI[0.05,0.95,0.0,0.0]"
     )
-    priors, _ = parse_priors(header_text)
-    scenarios = parse_header_scenarios(header_text)
+    priors, _ = parse_priors(header_text_human)
+    scenarios = parse_header_scenarios(header_text_human)
     kept = _kept_param_names_by_scenario(priors, scenarios)
 
     # Une valeur distincte et non nulle par paramètre : une permutation de
@@ -1114,8 +1128,8 @@ def test_write_reftable_bin_with_dirichlet_prior(header_text, tmp_path):
     # testé) : un paramètre de plus pour les scénarios dont le split
     # référence le Dirichlet.
     original_kept = _kept_param_names_by_scenario(
-        parse_priors(original_header_text)[0],
-        parse_header_scenarios(original_header_text),
+        parse_priors(original_header_text_human)[0],
+        parse_header_scenarios(original_header_text_human),
     )
     expected_nparam = [
         len(original_kept[s.index]) + (1 if s.index in {2, 3, 5, 6} else 0)
@@ -1146,46 +1160,46 @@ def test_write_reftable_bin_with_dirichlet_prior(header_text, tmp_path):
     assert offset == len(data)  # tout le fichier consommé, aucun octet en trop
 
 
-def test_run_reftable_simulation_with_migration_event(header_text, tmp_path):
-    snp_filename = header_text.splitlines()[0].strip()
+def test_run_reftable_simulation_with_migration_event(header_text_human, tmp_path):
+    snp_filename = header_text_human.splitlines()[0].strip()
     shutil.copy(REFERENCE_DIR / "human" / "headerRF.txt", tmp_path / "headerRF.txt")
     shutil.copy(REFERENCE_DIR / "human" / snp_filename, tmp_path / snp_filename)
-    header_text = (tmp_path / "headerRF.txt").read_text()
+    header_text_human = (tmp_path / "headerRF.txt").read_text()
     # modification du header human
-    header_text = _check_replace_modification(
-        header_text,
+    header_text_human = _check_replace_modification(
+        header_text_human,
         "21 parameters and 130 summary statistics",
         "23 parameters and 130 summary statistics",
     )
 
-    header_text = _check_replace_modification(
-        header_text, "t1 split 1 4 2 ra", "tm1 mig 1 4 rm1 \n t1 split 1 4 2 ra"
+    header_text_human = _check_replace_modification(
+        header_text_human, "t1 split 1 4 2 ra", "tm1 mig 1 4 rm1 \n t1 split 1 4 2 ra"
     )
 
-    header_text = _check_replace_modification(
-        header_text,
+    header_text_human = _check_replace_modification(
+        header_text_human,
         "t1 T UN[1.0,30.0,0.0,0.0]",
         "tm1 T UN[1.0,10.0,0.0,0.0]\n t1 T UN[15.0,30.0,0.0,0.0]",
     )
-    header_text = _check_replace_modification(
-        header_text,
+    header_text_human = _check_replace_modification(
+        header_text_human,
         "ra A UN[0.05,0.95,0.0,0.0]",
         "rm1 M UN[0.005,0.01,0.0,0.0]\n ra A UN[0.05,0.95,0.0,0.0]",
     )
 
-    header_text = _check_replace_modification(
-        header_text, "Nbn34 t4 Na ra t11", "Nbn34 t4 Na ra rm1 t11"
+    header_text_human = _check_replace_modification(
+        header_text_human, "Nbn34 t4 Na ra t11", "Nbn34 t4 Na ra rm1 t11"
     )
 
-    header_text = _check_replace_modification(
-        header_text, "N3 N4 t1 t2", "N3 N4 tm1 t1 t2"
+    header_text_human = _check_replace_modification(
+        header_text_human, "N3 N4 t1 t2", "N3 N4 tm1 t1 t2"
     )
 
     # réécriture du header
-    (tmp_path / "headerRF.txt").write_text(header_text)
+    (tmp_path / "headerRF.txt").write_text(header_text_human)
 
-    priors, _ = parse_priors(header_text)
-    scenarios = parse_header_scenarios(header_text)
+    priors, _ = parse_priors(header_text_human)
+    scenarios = parse_header_scenarios(header_text_human)
     kept = _kept_param_names_by_scenario(priors, scenarios)
     results = run_reftable_simulation_snp(
         reference_directory=tmp_path,
@@ -1219,28 +1233,28 @@ def test_run_reftable_simulation_with_migration_event(header_text, tmp_path):
         assert len(line) == len(header_line)
 
 
-def test_run_reftable_simulation_migration_effect(header_text, tmp_path):
+def test_run_reftable_simulation_migration_effect(header_text_human, tmp_path):
     """On teste si la migration a un effet en comparant le résultat de deux simulations qui diffèrent seulment par le taux de "
     migration"""
-    snp_filename = header_text.splitlines()[0].strip()
+    snp_filename = header_text_human.splitlines()[0].strip()
     shutil.copy(REFERENCE_DIR / "human" / "headerRF.txt", tmp_path / "headerRF.txt")
     shutil.copy(REFERENCE_DIR / "human" / snp_filename, tmp_path / snp_filename)
 
     # modification du header human
-    header_text1 = (tmp_path / "headerRF.txt").read_text()
-    header_text2 = (tmp_path / "headerRF.txt").read_text()
-    header_text1 = _check_replace_modification(
-        header_text1,
+    header_text_human1 = (tmp_path / "headerRF.txt").read_text()
+    header_text_human2 = (tmp_path / "headerRF.txt").read_text()
+    header_text_human1 = _check_replace_modification(
+        header_text_human1,
         "21 parameters and 130 summary statistics",
         "23 parameters and 130 summary statistics",
     )
 
-    header_text1 = _check_replace_modification(
-        header_text1, "t1 split 1 4 2 ra", "0 mig 1 4 0 \n t1 split 1 4 2 ra"
+    header_text_human1 = _check_replace_modification(
+        header_text_human1, "t1 split 1 4 2 ra", "0 mig 1 4 0 \n t1 split 1 4 2 ra"
     )
 
     # Résultat avec le header sans migration
-    scenarios = parse_header_scenarios(header_text)
+    scenarios = parse_header_scenarios(header_text_human)
     results1 = run_reftable_simulation_snp(
         reference_directory=tmp_path,
         scenarios=[scenarios[1]],
@@ -1249,9 +1263,9 @@ def test_run_reftable_simulation_migration_effect(header_text, tmp_path):
         stats_filter="ALL",
     )
 
-    (tmp_path / "headerRF.txt").write_text(header_text1)
+    (tmp_path / "headerRF.txt").write_text(header_text_human1)
     # Résultat avec une migration au taux nul
-    scenarios1_bis = parse_header_scenarios(header_text1)
+    scenarios1_bis = parse_header_scenarios(header_text_human1)
     results1_bis = run_reftable_simulation_snp(
         reference_directory=tmp_path,
         scenarios=[scenarios1_bis[1]],
@@ -1265,19 +1279,19 @@ def test_run_reftable_simulation_migration_effect(header_text, tmp_path):
         assert r1.summary_statistics == r1_bis.summary_statistics
 
     # Seconde modification du header human : migration différente, résultats différents : prise en compte de la migration
-    header_text2 = _check_replace_modification(
-        header_text2,
+    header_text_human2 = _check_replace_modification(
+        header_text_human2,
         "21 parameters and 130 summary statistics",
         "23 parameters and 130 summary statistics",
     )
 
-    header_text2 = _check_replace_modification(
-        header_text2, "t1 split 1 4 2 ra", "0 mig 1 4 0.5 \n t1 split 1 4 2 ra"
+    header_text_human2 = _check_replace_modification(
+        header_text_human2, "t1 split 1 4 2 ra", "0 mig 1 4 0.5 \n t1 split 1 4 2 ra"
     )
 
     # réécriture du header
-    (tmp_path / "headerRF.txt").write_text(header_text2)
-    scenarios2 = parse_header_scenarios(header_text2)
+    (tmp_path / "headerRF.txt").write_text(header_text_human2)
+    scenarios2 = parse_header_scenarios(header_text_human2)
     results2 = run_reftable_simulation_snp(
         reference_directory=tmp_path,
         scenarios=[scenarios2[1]],
@@ -1300,46 +1314,46 @@ def test_run_reftable_simulation_migration_effect(header_text, tmp_path):
     assert mean_mig < 0.1 * mean_ref
 
 
-def test_run_reftable_simulation_with_bottleneck_event(header_text, tmp_path):
-    snp_filename = header_text.splitlines()[0].strip()
+def test_run_reftable_simulation_with_bottleneck_event(header_text_human, tmp_path):
+    snp_filename = header_text_human.splitlines()[0].strip()
     shutil.copy(REFERENCE_DIR / "human" / "headerRF.txt", tmp_path / "headerRF.txt")
     shutil.copy(REFERENCE_DIR / "human" / snp_filename, tmp_path / snp_filename)
-    header_text = (tmp_path / "headerRF.txt").read_text()
+    header_text_human = (tmp_path / "headerRF.txt").read_text()
     # modification du header human
-    header_text = _check_replace_modification(
-        header_text,
+    header_text_human = _check_replace_modification(
+        header_text_human,
         "21 parameters and 130 summary statistics",
         "23 parameters and 130 summary statistics",
     )
 
-    header_text = _check_replace_modification(
-        header_text, "t1 split 1 4 2 ra", "tbn bn 1 p1 \n t1 split 1 4 2 ra"
+    header_text_human = _check_replace_modification(
+        header_text_human, "t1 split 1 4 2 ra", "tbn bn 1 p1 \n t1 split 1 4 2 ra"
     )
 
-    header_text = _check_replace_modification(
-        header_text,
+    header_text_human = _check_replace_modification(
+        header_text_human,
         "t1 T UN[1.0,30.0,0.0,0.0]",
         "tbn T UN[1.0,10.0,0.0,0.0]\n t1 T UN[15.0,30.0,0.0,0.0]",
     )
-    header_text = _check_replace_modification(
-        header_text,
+    header_text_human = _check_replace_modification(
+        header_text_human,
         "ra A UN[0.05,0.95,0.0,0.0]",
         "p1 B UN[0.05,0.9,0.0,0.0]\n ra A UN[0.05,0.95,0.0,0.0]",
     )
 
-    header_text = _check_replace_modification(
-        header_text, "Nbn34 t4 Na ra t11", "Nbn34 t4 Na ra p1 t11"
+    header_text_human = _check_replace_modification(
+        header_text_human, "Nbn34 t4 Na ra t11", "Nbn34 t4 Na ra p1 t11"
     )
 
-    header_text = _check_replace_modification(
-        header_text, "N3 N4 t1 t2", "N3 N4 tbn t1 t2"
+    header_text_human = _check_replace_modification(
+        header_text_human, "N3 N4 t1 t2", "N3 N4 tbn t1 t2"
     )
 
     # réécriture du header
-    (tmp_path / "headerRF.txt").write_text(header_text)
+    (tmp_path / "headerRF.txt").write_text(header_text_human)
 
-    priors, _ = parse_priors(header_text)
-    scenarios = parse_header_scenarios(header_text)
+    priors, _ = parse_priors(header_text_human)
+    scenarios = parse_header_scenarios(header_text_human)
     kept = _kept_param_names_by_scenario(priors, scenarios)
     results = run_reftable_simulation_snp(
         reference_directory=tmp_path,
@@ -1373,15 +1387,15 @@ def test_run_reftable_simulation_with_bottleneck_event(header_text, tmp_path):
         assert len(line) == len(header_line)
 
 
-def test_run_reftable_simulation_bottleneck_effect(header_text, tmp_path):
+def test_run_reftable_simulation_bottleneck_effect(header_text_human, tmp_path):
     """On teste si un bottleneck a un effet en comparant le résultat de deux simulations qui diffèrent seulement par la présence d'un bottleneck"""
-    snp_filename = header_text.splitlines()[0].strip()
+    snp_filename = header_text_human.splitlines()[0].strip()
     shutil.copy(REFERENCE_DIR / "human" / "headerRF.txt", tmp_path / "headerRF.txt")
     shutil.copy(REFERENCE_DIR / "human" / snp_filename, tmp_path / snp_filename)
 
-    header_text2 = (tmp_path / "headerRF.txt").read_text()
+    header_text_human2 = (tmp_path / "headerRF.txt").read_text()
 
-    scenarios1 = parse_header_scenarios(header_text)
+    scenarios1 = parse_header_scenarios(header_text_human)
 
     # Résultat avec le header non modifié (sans bottleneck)
     results1 = run_reftable_simulation_snp(
@@ -1393,19 +1407,19 @@ def test_run_reftable_simulation_bottleneck_effect(header_text, tmp_path):
     )
 
     # Header avec un bottleneck fort
-    header_text2 = _check_replace_modification(
-        header_text2,
+    header_text_human2 = _check_replace_modification(
+        header_text_human2,
         "21 parameters and 130 summary statistics",
         "23 parameters and 130 summary statistics",
     )
 
-    header_text2 = _check_replace_modification(
-        header_text2, "t1 split 1 4 2 ra", "0.5 bn 1 0.95 \n t1 split 1 4 2 ra"
+    header_text_human2 = _check_replace_modification(
+        header_text_human2, "t1 split 1 4 2 ra", "0.5 bn 1 0.95 \n t1 split 1 4 2 ra"
     )
 
     # réécriture du header
-    (tmp_path / "headerRF.txt").write_text(header_text2)
-    scenarios2 = parse_header_scenarios(header_text2)
+    (tmp_path / "headerRF.txt").write_text(header_text_human2)
+    scenarios2 = parse_header_scenarios(header_text_human2)
     # Résultats avec un bottleneck avec une proportion non mulle
     results2 = run_reftable_simulation_snp(
         reference_directory=tmp_path,
@@ -1548,7 +1562,12 @@ def test_raise_if_serial_with_sex_linked_loci_leve_sur_la_combinaison():
     header_text = (REFERENCE_DIR / "toy_example5" / "headerRF.txt").read_text()
     serial_header = _check_replace_modification(
         header_text, "scenario 1 [0.33333] (6)", "scenario 1 [0.33333] (7)"
-    ).replace("0 sample 3\nta merge 1 3", "0 sample 3\n50 sample 3\nta merge 1 3")
+    )
+    serial_header = _check_replace_modification(
+        serial_header,
+        "0 sample 3\nta merge 1 3",
+        "0 sample 3\n50 sample 3\nta merge 1 3",
+    )
     assert is_serial_scenario(parse_header_scenarios(serial_header)[0])
 
     with pytest.raises(NotImplementedError, match="sériel"):
