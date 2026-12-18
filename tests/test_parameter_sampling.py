@@ -47,9 +47,7 @@ def test_draw_one_value_round_only_n_and_t(category, rate):
         name="N1", category=category, law="UN", min=0.0, max=10.0, mean=0.0, sdshape=0.0
     )
 
-    value = _draw_one_value(prior, _FakeRng(0.2))
-
-    assert value == rate
+    assert _draw_one_value(prior, _FakeRng(0.2)) == rate
 
 
 def test_draw_dirichlet_values():

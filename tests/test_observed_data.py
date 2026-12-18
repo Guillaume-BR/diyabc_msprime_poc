@@ -35,7 +35,7 @@ from bridge.observed_data import (
 
 
 @pytest.mark.parametrize(
-    "file,ind_pool", [(OBSERVED_SNP_FILE_HUMAN, "IND")(OBSERVED_SNP_FILE_TE4, "POOL")]
+    "file,ind_pool", [(OBSERVED_SNP_FILE_HUMAN, "IND"), (OBSERVED_SNP_FILE_TE4, "POOL")]
 )
 def test_detect_snp_file_type(file, ind_pool):
     """Vérifie que le type de fichier .snp : INDSEQ (individus par ligne) ou
