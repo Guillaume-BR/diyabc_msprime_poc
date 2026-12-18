@@ -118,7 +118,7 @@ def test_parse_priors_with_dirichlet_three_parameters(header_text):
         ),
     ],
 )
-def test_parse_priors_with_invalid_dirichlet(header_text, old, new, match):
+def test_parse_priors_with_invalid_dirichlet(header_text, new, match):
     old = "ra A UN[0.05,0.95,0.0,0.0]"
     new_header = header_text.replace(old, new)
     assert new_header != header_text

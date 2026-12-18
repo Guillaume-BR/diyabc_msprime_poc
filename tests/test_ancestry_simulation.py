@@ -95,7 +95,11 @@ from bridge.scenario_parser import parse_header_scenarios
 # Petit helper pour créer un TreeSequence minimal avec une population et un
 # individu, pour tester compute_sample_layout
 def _two_pop_split_demography():
-    demography = _two_pop_split_demography()
+    """Deux populations de 1000 qui fusionnent dans `anc` à t = 500."""
+    demography = msprime.Demography()
+    for name in ("pop1", "pop2", "anc"):
+        demography.add_population(name=name, initial_size=1000)
+    demography.add_population_split(time=500, derived=["pop1", "pop2"], ancestral="anc")
     return demography
 
 
@@ -1297,7 +1301,7 @@ def test_with_maf_filter_with_same_layout(maf):
         demography,
         sample_sets,
         num_loci=10,
-        maf=0.0,
+        maf=maf,
         seed=123,
         ploidy=2,
         counts_per_sample={"pop1": 7, "pop2": 3},
@@ -1340,7 +1344,7 @@ def test_with_maf_filter_with_different_layout(maf):
         demography,
         sample_sets,
         num_loci=10,
-        maf=0.0,
+        maf=maf,
         seed=123,
         ploidy=2,
         counts_per_sample={"pop1_a": 4, "pop1_b": 3, "pop2_a": 2, "pop2_b": 1},
@@ -1374,7 +1378,7 @@ def test_with_maf_filter_shared_ancestry_with_same_layout(maf):
         demography,
         sample_sets,
         num_loci=10,
-        maf=0.0,
+        maf=maf,
         seed=123,
         ploidy=1,
         counts_per_sample={"pop1": 7, "pop2": 3},
@@ -1418,7 +1422,7 @@ def test_with_maf_filter_shared_ancestry_with_different_layout(maf):
         demography,
         sample_sets,
         num_loci=10,
-        maf=0.0,
+        maf=maf,
         seed=123,
         ploidy=1,
         counts_per_sample={"pop1_a": 4, "pop1_b": 3, "pop2_a": 2, "pop2_b": 1},
@@ -1489,7 +1493,7 @@ def test_with_maf_filter_shared_ancestry_rejects_low_maf_loci(header_text_te5):
     maf = 0.2
     loci = list(
         with_maf_filter_shared_ancestry(
-            rescaled_demography, samples, num_loci, maf=0.05, seed=7, ploidy=1
+            rescaled_demography, samples, num_loci, maf=maf, seed=7, ploidy=1
         )
     )
 
