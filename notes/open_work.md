@@ -57,3 +57,4 @@ D. Fonctionnalités non faites : pas important pour le moment vu que diyabc ne l
 17. Ordre des dates de migration (16/12) : les littéraux inversés (`1200 mig 1 2 m` puis `200 mig 1 2 0`) sont refusés comme les paramètres, alors que le modèle est bien défini (la ligne `0` est sans effet). À revoir à l'usage. Non traité : signaler une ligne `MIG ... 0` inutile (arrêt d'une migration jamais commencée).
 
 18. Prior constant dans le trailer (21/12) : DIYABC garde un prior constant (ex. `e T UN[1,1]`) dans le trailer et la 1re ligne du reftable texte, avec une case VIDE sur chaque ligne. `rewrite_real_reftable_txt` le refuse (« Colonnes historiques ... incohérentes », différence `['e']`) car `_kept_param_names_by_scenario` exclut les constants. À corriger (écrire `nan`), probablement aussi `parse_real_reftable_params`, avec un test ; contourné sur `human_multi_adm` par `e T UN[1,2]`.
+**Fait**
