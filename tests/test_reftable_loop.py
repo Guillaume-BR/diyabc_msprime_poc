@@ -7,6 +7,7 @@ import struct
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 from conftest import (
     GENERAL_BINARY_PATH,
@@ -22,6 +23,7 @@ from bridge.header_dataclasses import (
     MigrationEvent,
     OrderConstraint,
     Prior,
+    SampleEvent,
     Scenario,
     SplitEvent,
 )
@@ -50,7 +52,11 @@ from bridge.reftable_loop import (
     write_reftable_bin,
     write_reftable_txt,
 )
-from bridge.scenario_parser import is_serial_scenario, parse_header_scenarios
+from bridge.scenario_parser import (
+    is_serial_scenario,
+    parse_header_scenarios,
+    parse_scenario_block,
+)
 
 # ----------------------------------------
 # Tests sur le check du header, prior
@@ -828,6 +834,26 @@ def test_historical_column_order_with_dirichlet_prior(microsat_context_te1_modif
     assert result.index("ra") + 1 == result.index("rb")
 
 
+def test_historical_columns_order_with_wrong_header_line():
+    header_line = "scenario N1 N1"
+    priors = [
+        Prior(
+            name="N1", category="N", law="UN", min=0.0, max=100, mean=0.0, sdshape=0.0
+        )
+    ]
+    scenario = [
+        Scenario(
+            index=1,
+            weight=1,
+            initial_pop_size_exprs=["N1"],
+            events=[SampleEvent(time_expr="0", pop=1)],
+        )
+    ]
+
+    with pytest.raises(ValueError, match="Colonnes historiques en double"):
+        _historical_columns_order(header_line, priors, scenario)
+
+
 def test_write_reftable_txt_with_dirichlet(header_text_human, tmp_path):
     new_header = _check_replace_modification(
         header_text_human, "ra A UN[0.05,0.95,0.0,0.0]", "ra,rb A DI[0.05,0.95,0.0,0.0]"
@@ -877,6 +903,44 @@ def test_split_mutation_and_stat_names_rejects_undeclared_historical_parameters(
 
     with pytest.raises(ValueError, match="t11.*t22"):
         _split_mutation_and_stat_names(["t11", "t22", *names])
+
+
+def test_rewrite_real_reftable_txt_with_constant_prior(tmp_path):
+    """DIYABC garde un prior constant (`e`) dans la ligne d'en-tête mais laisse
+    sa case vide : la réécriture le met à `nan` et la lecture l'ignore, sans
+    décaler les colonnes suivantes (paramètres ni statistiques)."""
+    texte = "scenario N1 t1 e Nbn ML1p_1\n 1 200 50   60 0.123"
+    with open(tmp_path / "reftable.txt", "w") as file:
+        file.write(texte)
+
+    block = """
+    scenario 1 [1.0] (2)
+    N1
+    0 sample 1
+    t1+e varNe 1 Nbn
+    """
+    scenarios = [parse_scenario_block(block)]
+
+    block_prior = """historical parameters priors (4,0)
+        N1 N UN[100,1000,0.0,0.0]
+        t1 T UN[0,100,0.0,0.0]
+        e T UN[1,1,0.0,0.0]
+        Nbn N UN[50,70,0.0,0.0]
+
+        loci
+        """
+    priors, _ = parse_priors(block_prior)
+    rewrite_real_reftable_txt(
+        tmp_path / "reftable.txt", tmp_path / "clean.txt", priors, scenarios
+    )
+    df = pd.read_csv(tmp_path / "clean.txt", sep=r"\s+")
+    assert np.isnan(df["e"][0])
+    assert df["Nbn"][0] == 60
+    assert df["ML1p_1"][0] == 0.123
+
+    # test parse_real_reftable_params
+    results = parse_real_reftable_params(tmp_path / "reftable.txt", priors, scenarios)
+    assert results == [(1, {"N1": 200.0, "t1": 50.0, "Nbn": 60.0})]
 
 
 def test_rewrite_real_reftable_txt_explains_trailer_with_undeclared_parameter(

@@ -28,6 +28,7 @@ os.environ.setdefault("NUMEXPR_NUM_THREADS", "1")
 
 import re
 import struct
+from collections import Counter
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
@@ -771,6 +772,12 @@ def _historical_columns_order(
     main, ce qui mélabelle alors silencieusement toutes les valeurs
     (trouvé le 2026-09-21 sur toy_example1_ms_modified).
 
+    Un prior constant (is_constant_prior) est toléré dans cette ligne :
+    DIYABC l'y garde mais laisse sa case VIDE sur chaque ligne de données
+    (vu le 21/12 avec `e T UN[1,1]`), et les lecteurs n'en lisent pas de
+    valeur (ils filtrent par _kept_param_names_by_scenario). Il reste dans
+    la liste renvoyée : rewrite_real_reftable_txt écrit sa colonne en `nan`.
+
     Args:
         header_line: La première ligne du reftable texte réel
             (`scenario N1 N2 ... <group priors> <stats>`).
@@ -778,12 +785,15 @@ def _historical_columns_order(
         scenarios: Les scénarios candidats.
 
     Returns:
-        Les noms de colonnes historiques, dans l'ordre du fichier.
+        Les noms de colonnes historiques, dans l'ordre du fichier,
+        priors constants compris s'ils y figurent.
 
     Raises:
-        ValueError: Si le nombre de noms lus ne correspond pas à l'union
-            des priors non constants utilisés par au moins un scénario
-            (typiquement une faute de frappe dans la ligne trailer).
+        ValueError: Si un nom apparaît deux fois dans la ligne (trailer
+            dont `-R ALL` a dupliqué des mots), ou si les noms lus, priors
+            constants retirés, diffèrent de l'union des priors non
+            constants utilisés par au moins un scénario (typiquement une
+            faute de frappe dans la ligne trailer).
     """
     tokens = header_line.split()[1:]
     prior_names = parameter_names_of(priors).keys()
@@ -793,12 +803,24 @@ def _historical_columns_order(
             break
         columns.append(token)
     kept = _kept_param_names_by_scenario(priors, scenarios)
+    parameter_names = parameter_names_of(priors)
+    constants = set()
+    for name in parameter_names:
+        prior = parameter_names[name]
+        if not isinstance(prior, DirichletPrior) and is_constant_prior(prior):
+            constants.add(name)
     expected = {name for names in kept.values() for name in names}
-    if len(columns) != len(expected):
+    if len(columns) != len(set(columns)):
+        column_count = Counter(columns)
+        doublons = {name for name in columns if column_count[name] > 1}
+        raise ValueError(
+            f"Colonnes historiques en double dans la ligne d'en-tête du reftable : {doublons}"
+        )
+    if set(columns) - constants != expected:
         raise ValueError(
             "Colonnes historiques du reftable incohérentes avec header.txt : "
             f"lues {columns}, attendues {sorted(expected)}, "
-            f"différence {sorted(set(columns) ^ expected)}"
+            f"différence {sorted((set(columns) - constants) ^ expected)}"
         )
     return columns
 
@@ -1062,7 +1084,7 @@ def _split_mutation_and_stat_names(names: list[str]) -> tuple[list[str], list[st
 def rewrite_real_reftable_txt(
     input_path: str | Path,
     output_path: str | Path,
-    priors: list,
+    priors: list[Prior | DirichletPrior],
     scenarios: list[Scenario],
 ) -> None:
     """Réécrit un reftable RÉEL de DIYABC en un texte à colonnes de largeur
