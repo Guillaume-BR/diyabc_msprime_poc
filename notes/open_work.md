@@ -33,10 +33,11 @@ Scenario2 : signes 114/150   p = 1.22e-10   rdiff médian -0.723 % et KS 0/161
 
 
 10. 3 colonnes non gardées dans la validation de toy_example3_500loci (127 colonnes chez vous, 130 chez moi), lesquelles n'est pas consigné.
-Pas d'explication, c'est la même chose pour chaque reference, il y a tjs moins de stats validé que de stats déclarées dans le header. **corrigé**
+Pas d'explication, c'est la même chose pour chaque reference, il y a tjs moins de stats validé que de stats déclarées dans le header. 
+**corrigé**
 
 11. Aucun script d'identité pour les chemins de rejeu : compare_particles_* ne couvre que le tirage. Un rejeu cassé passerait (déjà arrivé pour le sériel IndSeq).
-Je ne comprends pas 
+**Je ne comprends pas** 
 
 
 D. Fonctionnalités non faites : pas important pour le moment vu que diyabc ne le fait pas
@@ -51,5 +52,8 @@ D. Fonctionnalités non faites : pas important pour le moment vu que diyabc ne l
 - l'échelle de temps de strength pour les loci en ploidy = 1 (<X>, <Y>, <M>, <H>), que je n'ai pas étudiée.
 
 16. Les `replay_reftable_simulation_*` (snp, dna, microsat, mixed) reçoivent `priors` en argument, alors qu'elles lisent déjà `header_text` : rien ne garantit que ces priors viennent du même header. Piste : les parser dans la fonction et retirer l'argument. C'est un changement de signature qui touche les 4 scripts `replay_diyabc_priors_*.py` (et les notebooks éventuels) ; aucun test n'appelle ces fonctions, donc une casse ne se verrait qu'au prochain rejeu. Les scripts garderont leur propre `parse_priors`, car `write_reftable_txt` en a besoin. À faire APRÈS le contrôle de l'ordre des dates de migration, dans un commit séparé (16/12/2026).
+**Fait le 17/12/2026**
 
 17. Ordre des dates de migration (16/12) : les littéraux inversés (`1200 mig 1 2 m` puis `200 mig 1 2 0`) sont refusés comme les paramètres, alors que le modèle est bien défini (la ligne `0` est sans effet). À revoir à l'usage. Non traité : signaler une ligne `MIG ... 0` inutile (arrêt d'une migration jamais commencée).
+
+18. Prior constant dans le trailer (21/12) : DIYABC garde un prior constant (ex. `e T UN[1,1]`) dans le trailer et la 1re ligne du reftable texte, avec une case VIDE sur chaque ligne. `rewrite_real_reftable_txt` le refuse (« Colonnes historiques ... incohérentes », différence `['e']`) car `_kept_param_names_by_scenario` exclut les constants. À corriger (écrire `nan`), probablement aussi `parse_real_reftable_params`, avec un test ; contourné sur `human_multi_adm` par `e T UN[1,2]`.
