@@ -326,6 +326,36 @@ def parse_mrc_ratio(snp_file_path: str | Path) -> float:
         return 1
 
 
+def parse_mrci_ratio(snp_file_path: str | Path) -> float:
+    """Lit le Minimum Read Count Intra (MRCI) déclaré en tête de fichier .snp DIYABC.
+
+    Format '<MRCI=xxx> ...' où xxx = MRCI. None si le token '<MRCI=' est
+    absent de la première ligne, ou si xxx n'est pas numérique (ex:
+    'hudson').
+
+    Args:
+        snp_file_path: Chemin du fichier .snp.
+
+    Returns:
+        Le seuil MRCI.
+    """
+
+    path = Path(snp_file_path)
+    with path.open() as f:
+        first_line = f.readline()
+
+    start = first_line.find("<MRCI=")
+    if start == -1:
+        return 0
+
+    end = first_line.find(">", start + 6)
+    mrci_value = first_line[start + 6 : end]
+    try:
+        return float(mrci_value)
+    except ValueError:
+        return 0
+
+
 def sample_index_to_name(snp_file_path: str | Path) -> dict[int, str]:
     """Construit le mapping entre l'indice de l'évènement Sample de header.txt
     et le nom de l'échantillon correspondant.
@@ -435,6 +465,35 @@ def observed_reads(
             if num_loci is not None and len(rows) >= num_loci:
                 break
     return rows
+
+
+def _zero_low_reads_for_one_sample(
+    reads: tuple[int, int], threshold: float
+) -> tuple[int, int]:
+    derived, total = reads
+    ancestral = total - derived
+    if 0 < derived <= threshold:
+        derived -= threshold
+    if 0 < ancestral <= threshold:
+        ancestral -= threshold
+    return derived, derived + ancestral
+
+
+def zero_low_reads(
+    reads_per_sample: dict[str, tuple[int, int]], threshold: int
+) -> dict[str, tuple[int, int]]:
+    """
+    Args:
+        reads_per_sample : les lectures par échantillons (n_derived, n_derived + n_ancestral)
+        threshold : mrci ratio (cf parse_mrci_ratio)
+
+    Returns:
+        les reads filtrées
+    """
+    return {
+        samp: _zero_low_reads_for_one_sample(reads_per_sample[samp], threshold)
+        for samp in reads_per_sample
+    }
 
 
 def coalescence_coefficient(locus_type: str, sex_ratio: float) -> float:

@@ -10,12 +10,14 @@ from conftest import (
     OBSERVED_SNP_FILE_HUMAN,
     OBSERVED_SNP_FILE_TE3,
     OBSERVED_SNP_FILE_TE4,
+    OBSERVED_SNP_FILE_TE4_MRCI,
     OBSERVED_SNP_FILE_TE5,
 )
 
 from bridge.header_dataclasses import LociDescriptionDetailed
 from bridge.loci_parser import parse_loci_description
 from bridge.observed_data import (
+    _zero_low_reads_for_one_sample,
     allele_bounds_per_locus,
     base_frequency_by_locus,
     coalescence_coefficient,
@@ -29,6 +31,7 @@ from bridge.observed_data import (
     observed_sequences,
     parse_maf_ratio,
     parse_mrc_ratio,
+    parse_mrci_ratio,
     parse_sex_ratio,
     sample_index_to_name,
 )
@@ -105,6 +108,22 @@ def test_parse_mrc_ratio(file, mrc_ratio):
     assert parse_mrc_ratio(file) == mrc_ratio
 
 
+@pytest.mark.parametrize(
+    "file,mrci_ratio",
+    [
+        pytest.param(OBSERVED_SNP_FILE_HUMAN, 0, id="human"),
+        pytest.param(OBSERVED_SNP_FILE_TE5, 0, id="te5"),
+        pytest.param(OBSERVED_SNP_FILE_TE3, 0, id="te3"),
+        pytest.param(OBSERVED_SNP_FILE_TE4, 0, id="te4"),
+        pytest.param(OBSERVED_SNP_FILE_TE4_MRCI, 1, id="te4_mrci"),
+    ],
+)
+def test_parse_mrci_ratio(file, mrci_ratio):
+    """Vérifie que le parsing du fichier snp renvoie bien la bonne
+    proportion."""
+    assert parse_mrci_ratio(file) == mrci_ratio
+
+
 def test_observed_reads(header_text_te4):
     """Vérifie que le parsing du fichier snp renvoie bien le nombre de reads
     observés par population, pour les fichiers POOLSEQ toy_example4 et
@@ -131,6 +150,20 @@ def test_observed_reads(header_text_te4):
     }
     with pytest.raises(ValueError, match="format POOLSEQ"):
         observed_reads(OBSERVED_SNP_FILE_HUMAN)  # fichier INDSEQ
+
+
+@pytest.mark.parametrize(
+    "reads,expected",
+    [
+        ((1, 100), (0, 99)),
+        ((99, 100), (99, 99)),
+        ((2, 100), (2, 100)),
+        ((0, 1), (0, 0)),
+        ((1, 2), (0, 0)),
+    ],
+)
+def test_zero_low_reads_for_one_sample(reads, expected):
+    assert _zero_low_reads_for_one_sample(reads, 1) == expected
 
 
 def test_individual_sexes_per_sample():

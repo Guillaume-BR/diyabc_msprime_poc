@@ -115,6 +115,12 @@ OBSERVED_SNP_FILE_TE4 = (
     / "pseudo_observed_DATASET_SNP_POOLSEQ_4pops_Scenario3_MER.snp"
 )
 
+OBSERVED_SNP_FILE_TE4_MRCI = (
+    REFERENCE_DIR
+    / "toy_example4_mrci"
+    / "pseudo_observed_DATASET_SNP_POOLSEQ_4pops_Scenario3_MER.snp"
+)
+
 OBSERVED_SNP_FILE_TE5 = (
     REFERENCE_DIR / "toy_example5" / "simu_dataset_test_divergence_admixture_001.snp"
 )
